@@ -266,7 +266,17 @@ def test_io_spec_compressed_scalars(
 
 @pytest.mark.parametrize(
     "ref",
-    [A.obsm["pca"][0], A.obsm["pca"], A.X[:, "gene-5"], A.obs["ct"], A.obs.index],
+    [
+        A.obsm["pca"][0],
+        A.obsm["pca"],
+        A.X[:, "gene-5"],
+        A.obs["ct"],
+        A.obs.index,
+        A.uns["a"]["b"],
+        A.obsm["df"].DF["c"],
+        A.uns["n"].AD.uns["m"].AD.obs["x"],
+        A.uns["n"].AD,
+    ],
     ids=str,
 )
 def test_accessor_roundtrip(store: _GroupStorageType, ref: object) -> None:
@@ -275,6 +285,18 @@ def test_accessor_roundtrip(store: _GroupStorageType, ref: object) -> None:
     assert _read_attr(store["ref"].attrs, "encoding-type") == "accessor"
     assert _read_attr(store["ref"].attrs, "accessor-project") == "anndata"
     assert read_elem(store["ref"]) == ref
+
+
+@pytest.mark.parametrize(
+    "elem", [pd.DataFrame({"a": [1, 2]}), {"x": np.zeros(2)}], ids=["df", "dict"]
+)
+def test_write_child_into_indexed_warns(
+    store: _GroupStorageType, elem: pd.DataFrame | dict[str, np.ndarray]
+) -> None:
+    """Writing a child directly bypasses the names array, so readers ignore it."""
+    write_elem(store, "elem", elem, compat="0.14")
+    with pytest.warns(ad.WriteWarning, match=r"readers will ignore it"):
+        write_elem(cast("_GroupStorageType", store["elem"]), "new", np.ones(2))
 
 
 @dataclass(frozen=True)

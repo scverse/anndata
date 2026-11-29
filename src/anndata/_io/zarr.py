@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
     from .._types import _GroupStorageType
     from .._write_compat import WriteConfig
-    from ..acc import AdRef, MapAcc, RefAcc
+    from ..acc import AdAcc, AdRef, MapAcc, RefAcc
     from ..types import WriteCompatStr
     from ..typing import RWAble
 
@@ -113,7 +113,12 @@ def write_zarr(
     chunks: tuple[int | None, ...] | None = None,
     convert_strings_to_categoricals: bool = True,
     consolidate_metadata: bool = True,
-    use: AdRef | RefAcc | MapAcc | Sequence[AdRef | RefAcc | MapAcc] | None = None,
+    use: AdRef
+    | RefAcc
+    | MapAcc
+    | AdAcc
+    | Sequence[AdRef | RefAcc | MapAcc | AdAcc]
+    | None = None,
     compat: WriteConfig | WriteCompatStr = WriteCompat.DEFAULT,
     **ds_kwargs,
 ) -> None:
@@ -140,7 +145,13 @@ def write_zarr(
             # stale consolidated metadata would hide the newly written element
             consolidate_metadata |= is_group_consolidated(zarr.open_group(store))
             f = zarr.open_group(store, mode="r+", use_consolidated=False)
-            write_use(f, adata, use, dataset_kwargs=ds_kwargs)
+            write_use(
+                f,
+                adata,
+                use,
+                dataset_kwargs=ds_kwargs,
+                compat=WriteCompat.or_config(compat),
+            )
         else:
             f = zarr.open_group(store, mode="w")
             f.attrs.setdefault("encoding-type", "anndata")
