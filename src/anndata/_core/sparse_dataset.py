@@ -318,10 +318,11 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
 
     @_get.register
     def _get_intXslice(self, major_index: int, minor_index: slice) -> SparseMatrixType:
-        return self._construct(
+        mtx = self._construct(
             self.get_compressed_vector(major_index),
             shape=self._gen_maj_min_tuple(1, self.minor_axis_size),
-        )[self._gen_maj_min_tuple(slice(None), minor_index)]
+        )
+        return self._minor_subset(mtx, minor_index)
 
     @_get.register
     def _get_sliceXslice(

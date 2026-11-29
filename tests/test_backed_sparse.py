@@ -164,6 +164,17 @@ def test_backed_indexing(
     assert_equal(csr_mem[:, var_idx].X, dense_disk[:, var_idx].X)
 
 
+def test_read_single_vector_without_copy(ondisk_equivalent_adata, mocker):
+    from anndata._core.sparse_dataset import BackedSparseMatrix
+
+    mem, csr, csc, _ = ondisk_equivalent_adata
+    construct = mocker.spy(BackedSparseMatrix, "_construct")
+    assert csr.X[1:2, :] is construct.spy_return
+    assert csc.X[:, 1:2] is construct.spy_return
+    assert_equal(csr.X[1:2, ::2], mem.X[1:2, ::2])
+    assert_equal(csc.X[::2, 1:2], mem.X[::2, 1:2])
+
+
 def test_backed_ellipsis_indexing(
     ondisk_equivalent_adata: tuple[AnnData, AnnData, AnnData, AnnData],
     ellipsis_index: Index,
