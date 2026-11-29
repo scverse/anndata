@@ -1735,9 +1735,7 @@ def test_concat_missing_elem_dask_join(join_type):
 def test_concat_lazy_gpu_sparse(
     fill_value: float | None, fmt: Literal["csr", "csc"]
 ) -> None:
-    x = helpers.as_cupy_sparse_dask_array(
-        sparse.eye(2, format=fmt, dtype=np.float32), format=fmt
-    )
+    x = helpers.as_cupy_sparse_dask_array(np.eye(2, dtype=np.float32), format=fmt)
     a = AnnData(x, var=pd.DataFrame(index=["a", "b"]), obsp={"graph": x})
     b = AnnData(x, var=pd.DataFrame(index=["b", "c"]), obsp={"graph": x})
     a.layers["counts"] = x

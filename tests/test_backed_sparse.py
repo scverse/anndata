@@ -765,6 +765,9 @@ def test_read_elem_lazy_sparse_meta(diskfmt_store, fmt, *, sparse_array: bool):
         expected = getattr(sparse, f"{fmt}_{'array' if sparse_array else 'matrix'}")
         assert type(lazy._meta) is type(lazy.blocks[0, 0].compute()) is expected
         assert_equal(lazy.compute(), mtx)
+        transposed = ad.AnnData(lazy).T.X
+        assert transposed.chunks == lazy.chunks[::-1]
+        assert_equal(transposed.compute(), mtx.T)
 
 
 @pytest.mark.gpu
@@ -785,4 +788,9 @@ def test_read_elem_lazy_sparse_meta_gpu(
         assert isinstance(lazy, DaskArray)
         assert type(lazy._meta) is (cpx.csr_matrix if client_gpu else sparse.csr_matrix)
         assert_equal(lazy.compute().get(), mtx)
+        transposed = ad.AnnData(lazy).T.X
+        assert transposed.chunks == lazy.chunks[::-1]
+        result = transposed.compute()
+        assert isinstance(result, cpx.spmatrix)
+        assert_equal(result.get(), mtx.T)
     assert type(lazy.blocks[0, 0].compute()) is cpx.csr_matrix

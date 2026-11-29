@@ -182,14 +182,12 @@ if TYPE_CHECKING or find_spec("dask"):
     from dask.array import Array as DaskArray
 
     if Version(version("dask")) < Version("2025.3"):
-        from dask.array.dispatch import concatenate_lookup
+        from dask.array.dispatch import concatenate_lookup as _concat
 
         # Older Dask only registered its sparse stacking function for matrices.
         for _sparse_cls in (sps.csr_array, sps.csc_array):
-            if concatenate_lookup.dispatch(_sparse_cls) is np.concatenate:
-                concatenate_lookup.register(
-                    _sparse_cls, concatenate_lookup.dispatch(sps.spmatrix)
-                )
+            if _concat.dispatch(_sparse_cls) is np.concatenate:
+                _concat.register(_sparse_cls, _concat.dispatch(sps.spmatrix))
 else:
     DaskArray = type("Array", (), dict(__module__="dask.array"))
 

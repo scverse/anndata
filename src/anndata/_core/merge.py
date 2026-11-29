@@ -405,7 +405,7 @@ def _cp_block_diag(mats, format=None, dtype=None):
     ).asformat(format)
 
 
-def _dask_sparse_fill(shape, meta, *, chunks, fill_value=0):
+def _dask_sparse_fill(shape, fill_value, chunks, meta):
     import dask.array as da
 
     cls = type(meta)
@@ -423,20 +423,15 @@ def _dask_block_diag(mats):
 
     import dask.array as da
 
-    csr = (
-        CupyCSRMatrix
-        if all(isinstance(x._meta, CupyCSMatrix | CupyArray) for x in mats)
-        else sparse.csr_matrix
-    )
+    on_gpu = all(isinstance(x._meta, CupyCSMatrix | CupyArray) for x in mats)
+    csr = CupyCSRMatrix if on_gpu else sparse.csr_matrix
     meta = csr((0, 0))
     blocks = np.zeros((len(mats), len(mats)), dtype=object)
     for i, j in permutations(range(len(mats)), 2):
         rows, cols = mats[i], mats[j]
-        blocks[i, j] = _dask_sparse_fill(
-            (rows.shape[0], cols.shape[1]),
-            meta,
-            chunks=(rows.chunks[0], cols.chunks[1]),
-        )
+        shape = rows.shape[0], cols.shape[1]
+        chunks = rows.chunks[0], cols.chunks[1]
+        blocks[i, j] = _dask_sparse_fill(shape, 0, chunks, meta)
     for i, x in enumerate(mats):
         if not isinstance(x._meta, csr):
             x = x.map_blocks(csr, meta=meta, dtype=x.dtype)
@@ -857,11 +852,9 @@ def default_fill_value(els: Iterable[object]) -> Scalar:
     This is largely due to backwards compat, and might not be the ideal solution.
     """
     if any(
-        isinstance(el, CSMatrix | CSArray)
-        or (
-            isinstance(el, DaskArray)
-            and isinstance(el._meta, CSMatrix | CSArray | CupyCSMatrix)
-        )
+        isinstance(el._meta, CSMatrix | CSArray | CupyCSMatrix)
+        if isinstance(el, DaskArray)
+        else isinstance(el, CSMatrix | CSArray)
         for el in els
     ):
         return 0
@@ -1135,12 +1128,8 @@ def missing_element(
         if fill_value is None:
             fill_value = default_fill_value(els)
         if isinstance(dask_el._meta, CupyCSMatrix):
-            return _dask_sparse_fill(
-                shape,
-                dask_el._meta,
-                chunks=tuple(max(1, n) for n in dask_el.chunksize),
-                fill_value=fill_value,
-            )
+            chunks = tuple(max(1, size) for size in dask_el.chunksize)
+            return _dask_sparse_fill(shape, fill_value, chunks, dask_el._meta)
         return da.full(shape, fill_value)
     non_numpy_array_apis = {
         a.__array_namespace__()
