@@ -5,7 +5,13 @@ import pytest
 from scipy import sparse
 
 import anndata as ad
-from anndata.tests.helpers import assert_equal, gen_adata, shares_memory
+from anndata.tests.helpers import (
+    DASK_CUPY_MATRIX_PARAMS,
+    DASK_MATRIX_PARAMS,
+    assert_equal,
+    gen_adata,
+    shares_memory,
+)
 
 
 def test_transpose_orig() -> None:
@@ -102,3 +108,12 @@ def test_transposed_contents(adata):
 def test_transpose_roundtrip(adata):
     del adata.raw
     assert_equal(adata, adata.T.T)
+
+
+@pytest.mark.parametrize("to_dask", DASK_MATRIX_PARAMS + DASK_CUPY_MATRIX_PARAMS)
+def test_transpose_dask(to_dask):
+    values = np.arange(30, dtype=float).reshape(6, 5)
+    x = to_dask(values)
+    result = ad.AnnData(x).T.X
+    assert result.chunks == x.chunks[::-1]
+    assert_equal(values.T, result)

@@ -35,6 +35,7 @@ from ..compat import (
     CSMatrix,
     CupyArray,
     CupyCSCMatrix,
+    CupyCSMatrix,
     CupyCSRMatrix,
     _read_attr,
 )
@@ -51,7 +52,6 @@ if TYPE_CHECKING:
     from typing import Any, Literal
 
     from .._types import _ArrayStorageType, _GroupStorageType
-    from ..compat import CupyCSMatrix
     from ..typing import Index, Index1D
     from .index import NumpySubsetIdx
 
@@ -121,11 +121,13 @@ def slice_as_int(s: slice, l: int) -> int:
     return out[0]
 
 
-def _memory_format(fmt: Literal["csr", "csc"]) -> type[SparseMatrixType]:
+def _memory_format(
+    fmt: Literal["csr", "csc"], *, gpu: bool, sparse_array: bool
+) -> type[SparseMatrixType]:
     """The in-memory type that sparse matrices of format `fmt` are read as."""
-    if is_gpu():
+    if gpu:
         return CupyCSRMatrix if fmt == "csr" else CupyCSCMatrix
-    if settings.use_sparse_array_on_read:
+    if sparse_array:
         return ss.csr_array if fmt == "csr" else ss.csc_array
     return ss.csr_matrix if fmt == "csr" else ss.csc_matrix
 
@@ -147,7 +149,9 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
 
     @property
     def memory_format(self) -> type[SparseMatrixType]:
-        return _memory_format(self.format)
+        return _memory_format(
+            self.format, gpu=is_gpu(), sparse_array=settings.use_sparse_array_on_read
+        )
 
     def _construct(
         self,
@@ -158,8 +162,16 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         dtype: np.dtype | None = None,
     ) -> SparseMatrixType:
         """Create an in-memory matrix of :attr:`memory_format` from buffers or a shape."""
-        # `memory_format` and the buffers’ backend both follow `is_gpu()`, which mypy can’t see
-        return self.memory_format(arg1, shape=shape, dtype=dtype)  # type: ignore[arg-type]
+        cls = self.memory_format
+        if (
+            len(arg1) == 3
+            and issubclass(cls, CupyCSMatrix)
+            and isinstance(arg1[0], np.ndarray)
+        ):
+            # HDF5 supplies NumPy buffers even when reading onto a GPU.
+            asarray = self.np_module.asarray
+            arg1 = asarray(arg1[0]), asarray(arg1[1]), asarray(arg1[2])
+        return cls(arg1, shape=shape, dtype=dtype)  # type: ignore[arg-type]
 
     @property
     def np_module(self) -> ModuleType:
