@@ -1108,10 +1108,10 @@ def missing_element(
         for meta in (el._meta for el in els if isinstance(el, DaskArray)):
             if isinstance(meta, CupyArray | CupyCSMatrix):
                 sparse = isinstance(meta, CupyCSMatrix)
-                default = meta.dtype.type(0) if sparse else np.nan
+                default = np.float32(0) if sparse else np.nan
                 fill = default if fill_value is None else np.asarray(fill_value)[()]
-                fill = np.result_type(meta.dtype, fill).type(fill)
-                return da.full(shape, fill, meta=meta.data if sparse else meta)
+                typ = np.result_type(meta.dtype, fill, default if sparse else fill).type
+                return da.full(shape, typ(fill), meta=meta.data if sparse else meta)
         return da.full(
             shape, default_fill_value(els) if fill_value is None else fill_value
         )
