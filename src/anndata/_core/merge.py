@@ -416,7 +416,7 @@ def _dask_block_diag(mats):
             sparse.csr_matrix((mats[i].shape[0], mats[j].shape[1]))
         )
     for i, x in enumerate(mats):
-        if not isinstance(x._meta, sparse.csr_matrix):
+        if not isinstance(x._meta, sparse.csr_matrix | CupyCSMatrix):
             x = x.map_blocks(sparse.csr_matrix)
         blocks[i, i] = x
 
@@ -625,7 +625,7 @@ class Reindexer:
         # Fast path for the majority of sparse matrices whose minor-axis is unchunked and is being reindexed.
         # This prevents 0's from being stored explicitly in the sparse matrices when outer joining, for example (see below).
         if (
-            is_sparse_sub := isinstance(el._meta, CSArray | CSMatrix)
+            is_sparse_sub := isinstance(el._meta, CSArray | CSMatrix | CupyCSMatrix)
             and el.chunksize[minor_axis := int(el._meta.format == "csr")]
             == el.shape[minor_axis]
             and axis == minor_axis
@@ -832,9 +832,10 @@ def default_fill_value(els: Iterable[object]) -> Scalar:
 
     This is largely due to backwards compat, and might not be the ideal solution.
     """
+    sparse_chunks = CSMatrix | CSArray | CupyCSMatrix
     if any(
         isinstance(el, CSMatrix | CSArray)
-        or (isinstance(el, DaskArray) and isinstance(el._meta, CSMatrix | CSArray))
+        or (isinstance(el, DaskArray) and isinstance(el._meta, sparse_chunks))
         for el in els
     ):
         return 0
@@ -1105,6 +1106,11 @@ def missing_element(
     if should_return_dask:
         import dask.array as da
 
+        for el in els:
+            if isinstance(el, DaskArray) and isinstance(el._meta, CupyCSMatrix):
+                fill = el.dtype.type(0) if fill_value is None else fill_value
+                dtype = np.result_type(el.dtype, np.asarray(fill).dtype)
+                return da.full(shape, fill, dtype=dtype, meta=el._meta.data)
         return da.full(
             shape, default_fill_value(els) if fill_value is None else fill_value
         )

@@ -403,6 +403,9 @@ def test_io_spec_cupy(store, value, encoding_type, as_dask):
     from_disk = as_cupy(read_elem(store[key]))
     assert_equal(value, from_disk)
     assert get_spec(store[key]) == _REGISTRY.get_spec(value)
+    if as_dask and isinstance(store, zarr.Group):
+        with zarr.config.set({"ndbuffer": "zarr.buffer.gpu.NDBuffer"}):
+            assert type(read_elem_lazy(store[key])._meta) is type(from_disk)
 
 
 def test_dask_write_sparse(sparse_format, store):
@@ -1031,6 +1034,7 @@ def test_read_sparse_array(
     ad.settings.use_sparse_array_on_read = True
     mtx = ad.io.read_elem(f["mtx"])
     assert issubclass(type(mtx), CSArray)
+    assert type(read_elem_lazy(f["mtx"])._meta) is type(mtx)
 
 
 @pytest.mark.parametrize(

@@ -9,10 +9,13 @@ import h5py
 import numpy as np
 import pandas as pd
 import zarr
-from scipy import sparse
+from zarr.core.buffer import cpu
+from zarr.registry import get_ndbuffer_class
 
 import anndata as ad
+from anndata import compat
 from anndata._core.file_backing import filename, get_elem_name
+from anndata._core.sparse_dataset import _memory_format, get_np_module, is_gpu
 from anndata._core.xarray import DS_UNNAMED_INDEX_NAME, Dataset2D, requires_xarray
 from anndata._io.utils import DfChild, df_children, read_df_index
 from anndata.compat import DaskArray, XDataset, XVariable, pandas_as_str
@@ -63,6 +66,11 @@ def maybe_open_h5(
 
 
 _DEFAULT_STRIDE = 1000
+
+
+def _gpu_meta() -> bool:
+    """A CPU-only client can still submit reads to GPU workers."""
+    return is_gpu() and compat.is_cupy_importable() and get_np_module().is_available()
 
 
 def compute_chunk_layout_for_axis_size(
@@ -172,7 +180,7 @@ def read_sparse_as_dask(
     chunk_layout = (
         (chunks_minor, chunks_major) if is_csc else (chunks_major, chunks_minor)
     )
-    memory_format = sparse.csc_matrix if is_csc else sparse.csr_matrix
+    memory_format = _memory_format("csc" if is_csc else "csr", gpu=_gpu_meta())
     make_chunk = partial(make_dask_chunk, path_or_sparse_dataset, elem_name)
     da_mtx = da.map_blocks(
         make_chunk,
@@ -256,7 +264,9 @@ def read_zarr_array(
         else:
             chunks = elem.chunks
 
-    return da.from_zarr(elem, chunks=chunks)
+    buffer = cpu.NDBuffer if is_gpu() and not _gpu_meta() else get_ndbuffer_class()
+    meta = buffer.empty((0,) * elem.ndim, elem.dtype).as_ndarray_like()
+    return da.from_array(elem, chunks=chunks, meta=meta)
 
 
 def _gen_xarray_dict_iterator_from_elems(
