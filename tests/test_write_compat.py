@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from importlib.util import find_spec
+from itertools import pairwise
 from typing import TYPE_CHECKING, cast, get_args
 
 import h5py
@@ -13,17 +14,20 @@ import zarr
 import zarr.storage
 
 import anndata as ad
-from anndata._io.specs.registry import read_elem_partial
+from anndata._io.specs.registry import IORegistryError, read_elem_partial
 from anndata.acc import A, AdAcc, AdRef
 from anndata.experimental.backed import Dataset2D
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
-    from typing import Literal
+    from typing import Any, Literal
 
     from zarr.storage import MemoryStore
 
     from anndata.acc import RefAcc
+    from anndata.experimental import IOSpec, StorageType, Write
+    from anndata.typing import RWAble
 
 
 needs_xarray = pytest.mark.skipif(
@@ -31,22 +35,13 @@ needs_xarray = pytest.mark.skipif(
 )
 
 
-def test_compares_by_features() -> None:
-    assert ad.WriteConfig() == ad.WriteCompat.DEFAULT
-    assert hash(ad.WriteConfig()) == hash(ad.WriteCompat.DEFAULT)
-    assert ad.WriteConfig() <= ad.WriteCompat.V0_13
-    assert not ad.WriteConfig() < ad.WriteCompat.V0_13
-    assert ad.WriteCompat.V0_13 < ad.WriteCompat.V0_14
-    assert ad.WriteConfig(accessor=True) < ad.WriteCompat.V0_14
-    assert ad.WriteConfig(accessor=True, indexed_keys=True) == ad.WriteCompat.V0_14
-
-
-def test_profiles_are_configs() -> None:
-    assert isinstance(ad.WriteCompat.V0_13, ad.WriteConfig)
-    assert not ad.WriteCompat.V0_13.accessor
-    assert ad.WriteCompat.V0_14.accessor
-    assert ad.WriteConfig().accessor == ad.WriteCompat.DEFAULT.accessor
-    assert ad.WriteConfig(accessor=True).accessor
+def test_profile_features() -> None:
+    profiles = list(ad.WriteCompat)
+    # each profile keeps every feature of the one before
+    for old, new in pairwise(profiles):
+        assert old.features in new.features
+    assert profiles[-1].features == ~ad.WriteFeatures(0), "newest profile has all"
+    assert ad.WriteFeatures.ACCESSOR not in ad.WriteCompat.V0_13.features
 
 
 def test_literal_matches_enum() -> None:
@@ -74,8 +69,8 @@ def test_accessor_needs_0_14(
     adata = ad.AnnData(shape=(3, 4), uns={"v": A.obsm["pca"][0]})
     assert adata.unwriteable()
     assert not adata.unwriteable(compat="0.14")
-    assert not adata.unwriteable(compat=ad.WriteConfig(accessor=True))
-    with pytest.raises(ValueError, match=r'Pass `compat="0.14"`'):
+    assert not adata.unwriteable(compat=ad.WriteFeatures.ACCESSOR)
+    with pytest.raises(IORegistryError, match=r'Pass `compat="0.14"`'):
         getattr(adata, f"write_{diskfmt}")(diskfmt_store)
 
 
@@ -318,11 +313,18 @@ def test_indexed_keys_read_lazy(
     )
 
 
+@pytest.mark.parametrize("compat", [None, "0.14", "0.13"])
 @pytest.mark.parametrize("axis", ["obs", "var"])
 def test_indexed_keys_concat_on_disk(
-    tmp_path: Path, diskfmt: Literal["h5ad", "zarr"], axis: Literal["obs", "var"]
+    tmp_path: Path,
+    diskfmt: Literal["h5ad", "zarr"],
+    axis: Literal["obs", "var"],
+    compat: Literal["0.13", "0.14"] | None,
 ) -> None:
-    """Indexed keys survive on-disk concatenation, both along and across the axis."""
+    """Indexed keys survive on-disk concatenation, both along and across the axis.
+
+    They’re inferred from the inputs unless `compat` is passed explicitly.
+    """
     paths: list[Path] = []
     for i in range(2):
         adata = ad.AnnData(
@@ -336,7 +338,11 @@ def test_indexed_keys_concat_on_disk(
         paths.append(tmp_path / f"{i}.{diskfmt}")
         getattr(adata, f"write_{diskfmt}")(paths[-1], compat="0.14")
     out = tmp_path / f"out.{diskfmt}"
-    ad.experimental.concat_on_disk(paths, out, axis=axis, merge="same")
+    if compat == "0.13":
+        with pytest.raises(ValueError, match=r"Forward slashes are not allowed"):
+            ad.experimental.concat_on_disk(paths, out, axis=axis, compat=compat)
+        return
+    ad.experimental.concat_on_disk(paths, out, axis=axis, merge="same", compat=compat)
     back = getattr(ad, f"read_{diskfmt}")(out)
     assert list(back.obsm) == ["a/b"]
     assert list(back.varm) == ["c:d"]
@@ -354,6 +360,68 @@ def test_indexed_keys_roundtrip_full(
     adata.uns["empty"] = {}
     getattr(adata, f"write_{diskfmt}")(diskfmt_store, compat="0.14")
     assert_equal(getattr(ad, f"read_{diskfmt}")(diskfmt_store), adata)
+
+
+@pytest.mark.parametrize(
+    ("compat", "versions"),
+    [
+        pytest.param("0.13", {"dict": "0.1.0", "dataframe": "0.2.0"}, id="0.13"),
+        pytest.param("0.14", {"dict": "0.2.0", "dataframe": "0.3.0"}, id="0.14"),
+    ],
+)
+def test_callback_iospec_matches_written(
+    compat: Literal["0.13", "0.14"], versions: dict[str, str]
+) -> None:
+    """`write_dispatched` callbacks see the spec that’s actually written."""
+    g = zarr.open_group(zarr.storage.MemoryStore())
+    seen: dict[str, str] = {}
+
+    def callback(
+        func: Write,
+        store: StorageType,
+        k: str,
+        elem: RWAble,
+        *,
+        dataset_kwargs: Mapping[str, Any],
+        iospec: IOSpec,
+    ) -> None:
+        func(store, k, elem, dataset_kwargs=dataset_kwargs)
+        if iospec.encoding_type in versions:
+            seen[iospec.encoding_type] = iospec.encoding_version
+            assert isinstance(store, zarr.Group)
+            assert store[k].attrs["encoding-version"] == iospec.encoding_version
+
+    elem = {"df": pd.DataFrame({"a": [1, 2]})}
+    ad.experimental.write_dispatched(g, "/", elem, callback=callback, compat=compat)
+    assert seen == versions
+
+
+def test_register_write_no_matching_flags() -> None:
+    from anndata._io.specs.registry import IORegistry, IORegistryError, IOSpec, Writer
+
+    registry = IORegistry()
+    registry.register_write(
+        zarr.Group, dict, IOSpec("x", "0"), when=ad.WriteFeatures.ACCESSOR
+    )(lambda *_, **__: None)
+    with pytest.raises(
+        IORegistryError, match=r"needs flag\(s\) `WriteFeatures\.ACCESSOR`"
+    ):
+        Writer(registry, compat="0.13").find_write_func(zarr.Group, {})
+
+
+def test_register_write_ambiguous_flags() -> None:
+    """Writers needing different flags of the same count can’t be told apart."""
+    from anndata._io.specs.registry import IORegistry, IORegistryError, IOSpec, Writer
+
+    registry = IORegistry()
+    for flag in ad.WriteFeatures:
+        registry.register_write(zarr.Group, dict, IOSpec("x", "0"), when=flag)(
+            lambda *_, **__: None
+        )
+    # one enabled flag picks its writer unambiguously
+    Writer(registry, compat=ad.WriteFeatures.ACCESSOR).find_write_func(zarr.Group, {})
+    with pytest.raises(IORegistryError, match=r"Ambiguous writers"):
+        Writer(registry, compat="0.14").find_write_func(zarr.Group, {})
 
 
 @pytest.mark.parametrize("compat", ["0.13", "0.14"])

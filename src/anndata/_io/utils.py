@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from .._core.sparse_dataset import BaseCompressedSparseDataset
-from .._write_compat import WriteCompat
+from .._write_compat import WriteCompat, WriteFeatures
 from ..utils import warn
 
 if TYPE_CHECKING:
@@ -32,10 +32,10 @@ if TYPE_CHECKING:
         _GroupStorageType,
         _WriteInternal,
     )
-    from .._write_compat import WriteConfig
     from ..acc import AdAcc, AdRef, DFAcc, MapAcc, RefAcc
+    from ..types import WriteCompatStr
     from ..typing import RWAble
-    from .specs.registry import Writer
+    from .specs.registry import IOSpec, Writer
 
     Storage = StorageType | BaseCompressedSparseDataset
 
@@ -171,7 +171,7 @@ def write_use(
     use: AdRef | RefAcc | MapAcc | AdAcc | Sequence[AdRef | RefAcc | MapAcc | AdAcc],
     *,
     dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
-    compat: WriteConfig = WriteCompat.DEFAULT,
+    compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
     validate_store_attributes: Mapping[type, Mapping[str, str]] = MappingProxyType({}),
     validate_toplevel: bool = True,
 ) -> None:
@@ -203,6 +203,7 @@ def write_use(
     """
     from .specs import write_elem
 
+    compat = WriteFeatures(compat)
     # resolve everything first so an invalid accessor fails before anything is written
     uses = use if isinstance(use, Sequence) else [use]
     if validate_toplevel:
@@ -535,12 +536,12 @@ def report_write_key_on_error(func):
     return func_wrapper
 
 
-def _check_has_no_slash_key(attr: str, elem: object, *, compat: WriteConfig) -> None:
+def _check_has_no_slash_key(attr: str, elem: object, *, compat: WriteFeatures) -> None:
     """Only attempt to write slash keys where people rely on it for backwards compatibility."""
 
     if attr in {"obs", "var", "uns", "raw"}:
         return  # `write_elem` checks these against `settings.disallow_forward_slash_in_h5ad`
-    if compat.indexed_keys:
+    if WriteFeatures.INDEXED_KEYS in compat:
         return  # keys are stored in an array, not as child names
     assert isinstance(elem, Mapping)
     if any("/" in k for k in elem if k not in {"/", None}):
@@ -578,6 +579,12 @@ class IndexedLayout(_IndexedLayout, Enum):
         return next(
             (l for l in cls if (l.encoding_type, l.encoding_version) == spec), None
         )
+
+    @property
+    def spec(self) -> IOSpec:
+        from .specs.registry import IOSpec
+
+        return IOSpec(self.encoding_type, self.encoding_version)
 
     def child_key(self, i: int) -> str:
         return f"{self.prefix}_{i}"
