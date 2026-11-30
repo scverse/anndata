@@ -60,14 +60,6 @@ type DenseType = np.ndarray | CupyArray
 type SparseMatrixType = CupyCSCMatrix | CupyCSRMatrix | CSMatrix | CSArray
 
 
-def _memory_format(fmt: Literal["csr", "csc"], *, gpu: bool) -> type[SparseMatrixType]:
-    if gpu:
-        return CupyCSRMatrix if fmt == "csr" else CupyCSCMatrix
-    if settings.use_sparse_array_on_read:
-        return ss.csr_array if fmt == "csr" else ss.csc_array
-    return ss.csr_matrix if fmt == "csr" else ss.csc_matrix
-
-
 def is_gpu() -> bool:
     config: Mapping[str, str] = getattr(zarr, "config", {"ndbuffer": "cpu"})
     return "gpu" in config.get("ndbuffer", "cpu")
@@ -146,7 +138,15 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
 
     @property
     def memory_format(self) -> type[SparseMatrixType]:
-        return _memory_format(self.format, gpu=is_gpu())
+        return self.memory_class(csr=self.format == "csr", gpu=is_gpu())
+
+    @staticmethod
+    def memory_class(*, csr: bool, gpu: bool) -> type[SparseMatrixType]:
+        if gpu:
+            return CupyCSRMatrix if csr else CupyCSCMatrix
+        if settings.use_sparse_array_on_read:
+            return ss.csr_array if csr else ss.csc_array
+        return ss.csr_matrix if csr else ss.csc_matrix
 
     def _construct(
         self,

@@ -1034,7 +1034,7 @@ def test_read_sparse_array(
     ad.settings.use_sparse_array_on_read = True
     mtx = ad.io.read_elem(f["mtx"])
     assert issubclass(type(mtx), CSArray)
-    assert type(read_elem_lazy(f["mtx"])._meta) is type(mtx)
+    assert type(cast("DaskArray", read_elem_lazy(f["mtx"]))._meta) is type(mtx)
 
 
 @pytest.mark.parametrize(

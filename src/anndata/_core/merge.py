@@ -832,10 +832,9 @@ def default_fill_value(els: Iterable[object]) -> Scalar:
 
     This is largely due to backwards compat, and might not be the ideal solution.
     """
-    sparse_chunks = CSMatrix | CSArray | CupyCSMatrix
     if any(
         isinstance(el, CSMatrix | CSArray)
-        or (isinstance(el, DaskArray) and isinstance(el._meta, sparse_chunks))
+        or isinstance(getattr(el, "_meta", None), CSMatrix | CSArray | CupyCSMatrix)
         for el in els
     ):
         return 0
@@ -1106,11 +1105,13 @@ def missing_element(
     if should_return_dask:
         import dask.array as da
 
-        for el in els:
-            if isinstance(el, DaskArray) and isinstance(el._meta, CupyCSMatrix):
-                fill = el.dtype.type(0) if fill_value is None else fill_value
-                dtype = np.result_type(el.dtype, np.asarray(fill).dtype)
-                return da.full(shape, fill, dtype=dtype, meta=el._meta.data)
+        for meta in (el._meta for el in els if isinstance(el, DaskArray)):
+            if isinstance(meta, CupyArray | CupyCSMatrix):
+                sparse = isinstance(meta, CupyCSMatrix)
+                default = meta.dtype.type(0) if sparse else np.nan
+                fill = default if fill_value is None else np.asarray(fill_value)[()]
+                fill = np.result_type(meta.dtype, fill).type(fill)
+                return da.full(shape, fill, meta=meta.data if sparse else meta)
         return da.full(
             shape, default_fill_value(els) if fill_value is None else fill_value
         )
