@@ -313,11 +313,18 @@ def test_indexed_keys_read_lazy(
     )
 
 
+@pytest.mark.parametrize("compat", [None, "0.14", "0.13"])
 @pytest.mark.parametrize("axis", ["obs", "var"])
 def test_indexed_keys_concat_on_disk(
-    tmp_path: Path, diskfmt: Literal["h5ad", "zarr"], axis: Literal["obs", "var"]
+    tmp_path: Path,
+    diskfmt: Literal["h5ad", "zarr"],
+    axis: Literal["obs", "var"],
+    compat: Literal["0.13", "0.14"] | None,
 ) -> None:
-    """Indexed keys survive on-disk concatenation, both along and across the axis."""
+    """Indexed keys survive on-disk concatenation, both along and across the axis.
+
+    They’re inferred from the inputs unless `compat` is passed explicitly.
+    """
     paths: list[Path] = []
     for i in range(2):
         adata = ad.AnnData(
@@ -331,7 +338,11 @@ def test_indexed_keys_concat_on_disk(
         paths.append(tmp_path / f"{i}.{diskfmt}")
         getattr(adata, f"write_{diskfmt}")(paths[-1], compat="0.14")
     out = tmp_path / f"out.{diskfmt}"
-    ad.experimental.concat_on_disk(paths, out, axis=axis, merge="same")
+    if compat == "0.13":
+        with pytest.raises(ValueError, match=r"Forward slashes are not allowed"):
+            ad.experimental.concat_on_disk(paths, out, axis=axis, compat=compat)
+        return
+    ad.experimental.concat_on_disk(paths, out, axis=axis, merge="same", compat=compat)
     back = getattr(ad, f"read_{diskfmt}")(out)
     assert list(back.obsm) == ["a/b"]
     assert list(back.varm) == ["c:d"]
