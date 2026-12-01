@@ -800,7 +800,7 @@ def _read_legacy_raw[M: (dict[str, Any], Raw)](
     Makes sure that no modern raw group coexists with legacy raw.* groups.
     """
     # a 0-obs `AnnData` is falsy, so only treat empty mappings as missing
-    if modern_raw is not None and (not isinstance(modern_raw, Mapping) or modern_raw):
+    if modern_raw:
         if any(k.startswith("raw.") for k in f):
             what = f"File {f.filename}" if hasattr(f, "filename") else "Store"
             msg = f"{what} has both legacy and current raw formats."
