@@ -542,9 +542,7 @@ class AnnData:  # noqa: PLW1641
         self.layers = layers
         if X is not None:
             self.X = X
-        if raw is None or (
-            isinstance(raw, Mapping) and not raw
-        ):  # 0-obs `raw` is falsy
+        if not raw:
             self._raw = None
         elif isinstance(raw, Mapping):
             self._raw = Raw(self, **raw)
