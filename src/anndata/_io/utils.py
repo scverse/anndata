@@ -7,7 +7,7 @@ from enum import Enum
 from functools import WRAPPER_ASSIGNMENTS, cache, wraps
 from itertools import pairwise
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
 import numpy as np
 import pandas as pd
@@ -18,7 +18,7 @@ from ..utils import warn
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator
-    from typing import Any, Literal
+    from typing import Literal
 
     import h5py
     import zarr
@@ -427,7 +427,10 @@ def filter_callback(
     for ref in [filter] if isinstance(filter, AdRef) else filter:
         match ref:
             case AdRef(acc=MetaAcc(dim=dim), idx=str() as col):
-                mask = read_elem(cast("_GroupStorageType", f[dim])[col])
+                mask = cast(
+                    "pd.api.extensions.ExtensionArray",
+                    read_elem(cast("_GroupStorageType", f[dim])[col]),
+                )
             case _:
                 msg = (
                     f"Cannot filter by {ref!r}: only `obs`/`var` columns are supported."

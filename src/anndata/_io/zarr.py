@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
     from zarr.storage import StoreLike
 
-    from .._types import _GroupStorageType
+    from .._types import ReadCallback, _GroupStorageType
     from ..acc import AdAcc, AdRef, MapAcc, RefAcc
     from ..types import WriteCompatStr
     from ..typing import RWAble
@@ -227,9 +227,10 @@ def read_zarr(
             except GroupNotFoundError as e:
                 _add_packed_store_note(e, store)
                 raise
-        if filter is not None:
-            callback = filter_callback(f, filter, callback)
-        adata = read_dispatched(f, callback=callback)
+        read_callback: ReadCallback = (
+            callback if filter is None else filter_callback(f, filter, callback)
+        )
+        adata = read_dispatched(f, callback=read_callback)
         if not isinstance(adata, AnnData):
             msg = f"Expected an AnnData at the store root, got {type(adata).__name__}"
             raise ValueError(msg)

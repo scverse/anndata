@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pandas as pd
@@ -57,7 +57,7 @@ def test_read_filter(
     masks = {"obs": np.ones(adata.n_obs, bool), "var": np.ones(adata.n_vars, bool)}
     for ref in refs:
         (dim,) = ref.dims
-        masks[dim] &= ref.acc.get(adata)[ref.idx].to_numpy()
+        masks[dim] &= cast("pd.Series", ref.acc.get(adata))[ref.idx].to_numpy()
 
     read = getattr(ad.io, f"read_{diskfmt}")(diskfmt_store, filter=filter)
     assert_equal(read, adata[masks["obs"], masks["var"]])

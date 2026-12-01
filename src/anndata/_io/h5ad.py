@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from typing import Any, Literal
 
     from .._core.raw import Raw
-    from .._types import StorageType
+    from .._types import ReadCallback, StorageType
     from ..acc import AdAcc, AdRef, MapAcc, RefAcc
     from ..types import WriteCompatStr
     from ..typing import RWAble
@@ -338,9 +338,10 @@ def read_h5ad(
                 return read_dataframe(elem)
             return read_func(elem)
 
-        if filter is not None:
-            callback = filter_callback(f, filter, callback)
-        adata = read_dispatched(f, callback=callback)
+        read_callback: ReadCallback = (
+            callback if filter is None else filter_callback(f, filter, callback)
+        )
+        adata = read_dispatched(f, callback=read_callback)
         if not isinstance(adata, AnnData):
             msg = f"Expected an AnnData at the file root, got {type(adata).__name__}"
             raise ValueError(msg)
