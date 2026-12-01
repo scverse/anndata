@@ -1850,7 +1850,7 @@ class AnnData:  # noqa: PLW1641
         as_dense
             Sparse arrays in AnnData object to write as dense. Currently only
             supports `X` and `raw/X`.
-        elem
+        use
             Only write the element(s) referenced by this accessor (or list of accessors) into an existing AnnData store,
             e.g. `A.obs["a"]` (a single column, updating the column order), `A.obs`, `A.X`,
             `A.layers["counts"]`, `A.layers`, `A.obsm["pca"]`, `A.obsp`, or a nested AnnData object like `A.uns["n"].AD`.
@@ -1958,7 +1958,7 @@ class AnnData:  # noqa: PLW1641
             Convert string columns to categorical.
         consolidate_metadata
             Whether to consolidate the metadata of the store after writing.
-        elem
+        use
             Only write the element(s) referenced by this accessor (or list of accessors) into an existing AnnData store,
             e.g. `A.obs["a"]` (a single column, updating the column order), `A.obs`, `A.X`,
             `A.layers["counts"]`, `A.layers`, `A.obsm["pca"]`, `A.obsp`, or a nested AnnData object like `A.uns["n"].AD`.
