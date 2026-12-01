@@ -10,16 +10,22 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 import zarr
 
-from anndata._io.utils import report_read_key_on_error, report_write_key_on_error
+from anndata._io.utils import (
+    IndexedLayout,
+    report_read_key_on_error,
+    report_write_key_on_error,
+)
 from anndata._settings import settings
 from anndata._types import Read, ReadLazy, _ReadInternal, _ReadLazyInternal
+from anndata._warnings import WriteWarning
+from anndata._write_compat import WriteCompat, WriteFeatures
 from anndata.compat import DaskArray, _read_attr, has_xp
 
 from ...utils import warn
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable
-    from typing import Any
+    from typing import Any, Literal
 
     from anndata._types import (
         ReadCallback,
@@ -30,6 +36,7 @@ if TYPE_CHECKING:
         _WriteInternal,
     )
     from anndata.experimental.backed._lazy_arrays import CategoricalArray, MaskedArray
+    from anndata.types import WriteCompatStr
     from anndata.typing import RWAble
 
     from ..._core.xarray import Dataset2D
@@ -70,11 +77,21 @@ class IOSpec:
 class IORegistryError(Exception):
     @classmethod
     def _from_write_parts(
-        cls, dest_type: type, typ: WriteSrcType, modifiers: frozenset[str]
+        cls,
+        dest_type: type,
+        typ: WriteSrcType,
+        *,
+        whens: Iterable[WriteFeatures] = (),
     ) -> IORegistryError:
         msg = f"No method registered for writing {typ} into {dest_type}"
-        if modifiers:
-            msg += f" with {modifiers}"
+        if whens := list(whens):
+            reqs = " or ".join(" and ".join(f"`{flag}`" for flag in w) for w in whens)
+            msg += f" with the current `compat`: needs flag(s) {reqs}"
+            # `WriteCompat` iterates oldest first
+            if profile := next(
+                (p for p in WriteCompat if any(w in p.features for w in whens)), None
+            ):
+                msg += f'. Pass `compat="{profile}"` to the write function'
         return cls(msg)
 
     @classmethod
@@ -108,11 +125,28 @@ def write_spec[W: Callable[..., Any]](spec: IOSpec) -> Callable[[W], W]:
     return decorator
 
 
+class _ByFlags[T](dict[WriteFeatures, T]):
+    """Values by the :class:`~anndata.WriteFeatures` flags they require."""
+
+    def select(self, compat: WriteFeatures) -> T | None:
+        """Pick the value requiring the most of `compat`’s enabled flags."""
+        matching = [when for when in self if when in compat]
+        if not matching:
+            return None
+        best = max(matching, key=len)
+        if ties := [w for w in matching if len(w) == len(best) and w != best]:
+            msg = f"Ambiguous writers for {compat!r}: {[best, *ties]}"
+            raise IORegistryError(msg)
+        return self[best]
+
+
 class IORegistry[RI: (_ReadInternal, _ReadLazyInternal), R: (Read, ReadLazy)]:
-    read: dict[tuple[type, IOSpec, frozenset[str]], RI]
-    read_partial: dict[tuple[type, IOSpec, frozenset[str]], Callable]
-    write: dict[tuple[type, WriteSrcType, frozenset[str]], _WriteInternal]
-    write_specs: dict[WriteSrcType, IOSpec]
+    read: dict[tuple[type, IOSpec], RI]
+    read_partial: dict[tuple[type, IOSpec], Callable]
+    write: dict[tuple[type, WriteSrcType], _ByFlags[_WriteInternal]]
+    """Writers by destination, source, then by required flags."""
+    write_specs: dict[WriteSrcType, _ByFlags[IOSpec]]
+    """Specs by source, then by required flags."""
 
     def __init__(self) -> None:
         self.read = {}
@@ -125,25 +159,30 @@ class IORegistry[RI: (_ReadInternal, _ReadLazyInternal), R: (Read, ReadLazy)]:
         dest_type: type[StorageType],
         src_type: WriteSrcType,
         spec: IOSpec | Mapping[str, str],
-        modifiers: Iterable[str] = frozenset(),
+        *,
+        when: WriteFeatures = WriteFeatures(0),
     ) -> Callable[[W], W]:
+        """Register a writer.
+
+        `when` are :class:`~anndata.WriteFeatures` flags that all need to be enabled
+        for this writer to be used. If several writers apply, the one with the most flags wins.
+        """
         spec = proc_spec(spec)
-        modifiers = frozenset(modifiers)
 
         # Record specification for src_type
-        if src_type in self.write_specs and (spec != self.write_specs[src_type]):
+        specs = self.write_specs.setdefault(src_type, _ByFlags())
+        if when in specs and (spec != specs[when]):
             # First check for consistency
-            current_spec = self.write_specs[src_type]
             msg = (
                 "Cannot overwrite IO specifications. Attempted to overwrite encoding "
-                f"for {src_type} from {current_spec} to {spec}"
+                f"for {src_type} from {specs[when]} to {spec}"
             )
             raise TypeError(msg)
-        else:
-            self.write_specs[src_type] = spec
+        specs[when] = spec
 
         def _register(func: W) -> W:
-            self.write[(dest_type, src_type, modifiers)] = write_spec(spec)(func)
+            writers = self.write.setdefault((dest_type, src_type), _ByFlags())
+            writers[when] = write_spec(spec)(func)
             return func
 
         return _register
@@ -152,7 +191,6 @@ class IORegistry[RI: (_ReadInternal, _ReadLazyInternal), R: (Read, ReadLazy)]:
         self,
         dest_type: type,
         src_type: WriteSrcType,
-        modifiers: frozenset[str] = frozenset(),
         *,
         writer: Writer,
     ) -> Write:
@@ -160,30 +198,36 @@ class IORegistry[RI: (_ReadInternal, _ReadLazyInternal), R: (Read, ReadLazy)]:
 
         if dest_type is h5py.File:
             dest_type = h5py.Group
-        if (dest_type, src_type, modifiers) not in self.write:
-            raise IORegistryError._from_write_parts(dest_type, src_type, modifiers)
-        internal = self.write[(dest_type, src_type, modifiers)]
+        candidates = self.write.get((dest_type, src_type), _ByFlags())
+        if (internal := candidates.select(writer.compat)) is None:
+            raise IORegistryError._from_write_parts(
+                dest_type, src_type, whens=candidates.keys()
+            )
         return partial(internal, _writer=writer)
 
-    def has_write(
-        self,
-        dest_type: type,
-        src_type: WriteSrcType,
-        modifiers: frozenset[str],
-    ) -> bool:
-        return (dest_type, src_type, modifiers) in self.write
+    def has_write(self, dest_type: type, src_type: WriteSrcType) -> bool:
+        return (dest_type, src_type) in self.write
+
+    def writeable_types(
+        self, compat: WriteFeatures, store_type: Literal["h5", "zarr"] | None = None
+    ) -> set[WriteSrcType]:
+        """Source types that have a writer for `compat` (and `store_type`, if given)."""
+        return {
+            src_type
+            for (dest_type, src_type), writers in self.write.items()
+            if store_type is None or store_type in dest_type.__module__
+            if writers.select(compat) is not None
+        }
 
     def register_read(
         self,
         src_type: type,
         spec: IOSpec | Mapping[str, str],
-        modifiers: Iterable[str] = frozenset(),
     ) -> Callable[[RI], RI]:
         spec = proc_spec(spec)
-        modifiers = frozenset(modifiers)
 
         def _register(func: RI) -> RI:
-            self.read[(src_type, spec, modifiers)] = func
+            self.read[src_type, spec] = func
             return func
 
         return _register
@@ -192,54 +236,46 @@ class IORegistry[RI: (_ReadInternal, _ReadLazyInternal), R: (Read, ReadLazy)]:
         self,
         src_type: type,
         spec: IOSpec,
-        modifiers: frozenset[str] = frozenset(),
         *,
         reader: Reader,
     ) -> R:
-        if (src_type, spec, modifiers) not in self.read:
+        if (src_type, spec) not in self.read:
             raise IORegistryError._from_read_parts("read", self.read, src_type, spec)  # noqa: EM101
         # the registry cannot express that `RI`’s `_reader` type matches `reader`’s
-        internal: Callable[..., Any] = self.read[(src_type, spec, modifiers)]
+        internal: Callable[..., Any] = self.read[src_type, spec]
         return partial(internal, _reader=reader)
 
-    def has_read(
-        self, src_type: type, spec: IOSpec, modifiers: frozenset[str] = frozenset()
-    ) -> bool:
-        return (src_type, spec, modifiers) in self.read
+    def has_read(self, src_type: type, spec: IOSpec) -> bool:
+        return (src_type, spec) in self.read
 
-    def register_read_partial(
-        self,
-        src_type: type,
-        spec: IOSpec | Mapping[str, str],
-        modifiers: Iterable[str] = frozenset(),
-    ):
+    def register_read_partial(self, src_type: type, spec: IOSpec | Mapping[str, str]):
         spec = proc_spec(spec)
-        modifiers = frozenset(modifiers)
 
         def _register(func):
-            self.read_partial[(src_type, spec, modifiers)] = func
+            self.read_partial[src_type, spec] = func
             return func
 
         return _register
 
-    def get_partial_read(
-        self, src_type: type, spec: IOSpec, modifiers: frozenset[str] = frozenset()
-    ):
-        if (src_type, spec, modifiers) in self.read_partial:
-            return self.read_partial[(src_type, spec, modifiers)]
+    def get_partial_read(self, src_type: type, spec: IOSpec):
+        if (src_type, spec) in self.read_partial:
+            return self.read_partial[src_type, spec]
         name = "read_partial"
         raise IORegistryError._from_read_parts(name, self.read_partial, src_type, spec)
 
-    def get_spec(self, elem: StorageType) -> IOSpec:
+    def get_spec(
+        self, elem: StorageType, compat: WriteFeatures = WriteCompat.DEFAULT.features
+    ) -> IOSpec:
+        patterns: list[WriteSrcType] = []
         if isinstance(elem, DaskArray):
-            if (typ_meta := (DaskArray, type(elem._meta))) in self.write_specs:
-                return self.write_specs[typ_meta]
-        elif (
-            hasattr(elem, "dtype")
-            and (typ_kind := (type(elem), elem.dtype.kind)) in self.write_specs
-        ):
-            return self.write_specs[typ_kind]
-        return self.write_specs[type(elem)]
+            patterns.append((DaskArray, type(elem._meta)))
+        elif hasattr(elem, "dtype"):
+            patterns.append((type(elem), elem.dtype.kind))
+        for pattern in [*patterns, *_iter_patterns(elem)]:
+            specs = self.write_specs.get(pattern, _ByFlags())
+            if (spec := specs.select(compat)) is not None:
+                return spec
+        raise KeyError(type(elem))
 
 
 _REGISTRY: IORegistry[_ReadInternal, Read] = IORegistry()
@@ -281,6 +317,10 @@ def _iter_patterns(elem: RWAble) -> Generator[WriteSrcType]:
     if isinstance(elem, np.ndarray):
         yield (t, elem.dtype.kind)
     yield t
+    # accessor subclasses (e.g. from other packages) are written by their closest base’s writer
+    from anndata.acc import AdRef, RefAcc
+
+    yield from (b for b in t.__mro__[1:] if b in {AdRef, RefAcc})
 
 
 class Reader:
@@ -291,17 +331,11 @@ class Reader:
         self.callback = callback
 
     @report_read_key_on_error
-    def read_elem(
-        self,
-        elem: StorageType,
-        modifiers: frozenset[str] = frozenset(),
-    ) -> RWAble:
+    def read_elem(self, elem: StorageType) -> RWAble:
         """Read an element from a store. See exported function for more details."""
 
         iospec = get_spec(elem)
-        read_func: Read = self.registry.get_read(
-            type(elem), iospec, modifiers, reader=self
-        )
+        read_func: Read = self.registry.get_read(type(elem), iospec, reader=self)
         if self.callback is None:
             return read_func(elem)
         return self.callback(read_func, elem.name, elem, iospec=iospec)
@@ -312,16 +346,13 @@ class LazyReader(Reader):
     def read_elem(
         self,
         elem: StorageType,
-        modifiers: frozenset[str] = frozenset(),
         chunks: tuple[int | None, ...] | None = None,
         **kwargs,
     ) -> LazyDataStructures:
         """Read a dask element from a store. See exported function for more details."""
 
         iospec = get_spec(elem)
-        read_func: ReadLazy = self.registry.get_read(
-            type(elem), iospec, modifiers, reader=self
-        )
+        read_func: ReadLazy = self.registry.get_read(type(elem), iospec, reader=self)
         if self.callback is not None:
             msg = "Dask reading does not use a callback. Ignoring callback."
             warn(msg, UserWarning)
@@ -339,20 +370,23 @@ class LazyReader(Reader):
 
 
 class Writer:
-    def __init__(self, registry: IORegistry, callback: WriteCallback | None = None):
+    def __init__(
+        self,
+        registry: IORegistry,
+        callback: WriteCallback | None = None,
+        *,
+        compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
+    ):
         self.registry = registry
         self.callback = callback
+        self.compat = WriteFeatures(compat)
 
-    def find_write_func(
-        self, dest_type: type, elem: RWAble, modifiers: frozenset[str]
-    ) -> Write:
+    def find_write_func(self, dest_type: type, elem: RWAble) -> Write:
         for pattern in _iter_patterns(elem):
-            if self.registry.has_write(dest_type, pattern, modifiers):
-                return self.registry.get_write(
-                    dest_type, pattern, modifiers, writer=self
-                )
+            if self.registry.has_write(dest_type, pattern):
+                return self.registry.get_write(dest_type, pattern, writer=self)
         # Raises IORegistryError
-        return self.registry.get_write(dest_type, type(elem), modifiers, writer=self)
+        return self.registry.get_write(dest_type, type(elem), writer=self)
 
     @report_write_key_on_error
     def write_elem(
@@ -362,7 +396,6 @@ class Writer:
         elem: RWAble,
         *,
         dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
-        modifiers: frozenset[str] = frozenset(),
     ):
         from pathlib import PurePosixPath
 
@@ -392,32 +425,40 @@ class Writer:
             if k.startswith("/"):
                 k = str(PurePosixPath(k).relative_to(store.name, walk_up=False))
 
-            # Apart from this code, we also ban keys containing slashes in `write_adata`/`write_h5ad`
-            # for AnnData elements other than `obs`, `var`, and `uns`.
-            if "/" in k:
-                if (
-                    isinstance(store, zarr.Group)
-                    or settings.disallow_forward_slash_in_h5ad
-                ):
-                    msg = f"Forward slashes are not allowed in keys in {type(store)}"
-                    raise ValueError(msg)
-                msg = "Forward slashes will be written differently in a future anndata version"
-                warn(msg, FutureWarning)
-
+            _check_child_key(store, k)
             if k in store:
                 del store[k]
 
         # Normalize array-API (e.g., JAX/CuPy) even if not AnnData
         elem = normalize_nested(elem)
 
-        write_func = self.find_write_func(type(store), elem, modifiers)
+        write_func = self.find_write_func(type(store), elem)
 
         if self.callback is not None:
             write_func = partial(
-                self.callback, write_func, iospec=self.registry.get_spec(elem)
+                self.callback,
+                write_func,
+                iospec=self.registry.get_spec(elem, self.compat),
             )
         write_func(store, k, elem, dataset_kwargs=dataset_kwargs)
         _add_to_column_order(store, k)
+        _warn_unindexed_child(store, k)
+
+
+def _check_child_key(store: _GroupStorageType, k: str) -> None:
+    hint = 'Write the whole mapping or dataframe with `compat="0.14"` to allow any string as key'
+    if not k:  # would refer to `store` itself
+        msg = f"Empty keys are not allowed in {type(store)}. {hint}"
+        raise ValueError(msg)
+
+    # Apart from this code, we also ban keys containing slashes in `write_adata`/`write_h5ad`
+    # for AnnData elements other than `obs`, `var`, and `uns`.
+    if "/" in k:
+        if isinstance(store, zarr.Group) or settings.disallow_forward_slash_in_h5ad:
+            msg = f"Forward slashes are not allowed in keys in {type(store)}. {hint}"
+            raise ValueError(msg)
+        msg = "Forward slashes will be written differently in a future anndata version"
+        warn(msg, FutureWarning)
 
 
 def _add_to_column_order(store: _GroupStorageType, k: str) -> None:
@@ -425,10 +466,32 @@ def _add_to_column_order(store: _GroupStorageType, k: str) -> None:
     if (
         k != "/"  # writing the dataframe itself to the root
         and store.attrs.get("encoding-type") == "dataframe"
+        and "column-order" in store.attrs  # not in the 0.3.0 layout
         and k != store.attrs["_index"]
         and k not in (order := list(cast("Iterable[str]", store.attrs["column-order"])))
     ):
         store.attrs["column-order"] = [*order, k]
+
+
+def _warn_unindexed_child(store: _GroupStorageType, k: str) -> None:
+    """Warn when writing a child that readers of an indexed group will ignore."""
+    if (
+        k == "/"
+        or (layout := IndexedLayout.of(store)) is None
+        or k == layout.names_key
+        or (
+            (prefix := f"{layout.prefix}_") == k[: len(prefix)]
+            and k[len(prefix) :].isdecimal()
+        )
+    ):
+        return
+    msg = (
+        f"Wrote {k!r} into {store.name!r}, which stores its names in "
+        f"{layout.names_attr!r} or {layout.names_key!r}, so readers will ignore it. "
+        f"Write the whole {layout.encoding_type} instead, "
+        "or use `AnnData.write_*(…, use=…)` for elements of an AnnData store."
+    )
+    warn(msg, WriteWarning)
 
 
 def read_elem(elem: StorageType) -> RWAble:
@@ -534,6 +597,7 @@ def write_elem(
     elem: RWAble,
     *,
     dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
+    compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
 ) -> None:
     """
     Write an element to a storage group using anndata encoding.
@@ -552,8 +616,12 @@ def write_elem(
     dataset_kwargs
         Keyword arguments to pass to the stores dataset creation function.
         E.g. for zarr this would be `chunks`, `compressor`.
+    compat
+        Which anndata version’s write behavior to target, see :class:`~anndata.WriteCompat`.
     """
-    Writer(_REGISTRY).write_elem(store, k, elem, dataset_kwargs=dataset_kwargs)
+    Writer(_REGISTRY, compat=compat).write_elem(
+        store, k, elem, dataset_kwargs=dataset_kwargs
+    )
 
 
 # TODO: If all items would be read, just call normal read method
@@ -562,10 +630,7 @@ def read_elem_partial(
     *,
     items=None,
     indices=(slice(None), slice(None)),
-    modifiers: frozenset[str] = frozenset(),
 ):
     """Read part of an element from an on disk store."""
-    read_partial = _REGISTRY.get_partial_read(
-        type(elem), get_spec(elem), frozenset(modifiers)
-    )
+    read_partial = _REGISTRY.get_partial_read(type(elem), get_spec(elem))
     return read_partial(elem, items=items, indices=indices)

@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import re
 from contextlib import ExitStack, nullcontext
+from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import h5py
@@ -22,6 +24,7 @@ from zarr.storage import MemoryStore
 import anndata as ad
 from anndata._io.specs import _REGISTRY, IOSpec, get_spec
 from anndata._io.specs.registry import IORegistryError
+from anndata.acc import A, AdAcc, MetaAcc
 from anndata.compat import CSArray, CSMatrix, DaskArray, _read_attr
 from anndata.experimental import read_elem_lazy
 from anndata.io import read_elem, write_elem
@@ -259,6 +262,113 @@ def test_io_spec_compressed_scalars(
 
     from_disk = read_elem(store[key])
     assert_equal(value, from_disk)
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        A.obsm["pca"][0],
+        A.obsm["pca"],
+        A.X[:, "gene-5"],
+        A.obs["ct"],
+        A.obs.index,
+        A.uns["a"]["b"],
+        A.obsm["df"].DF["c"],
+        A.uns["n"].AD.uns["m"].AD.obs["x"],
+        A.uns["n"].AD,
+    ],
+    ids=str,
+)
+def test_accessor_roundtrip(store: _GroupStorageType, ref: object) -> None:
+    """`anndata.acc` accessors round-trip via their `to_json` form."""
+    write_elem(store, "ref", ref, compat="0.14")
+    assert _read_attr(store["ref"].attrs, "encoding-type") == "accessor"
+    assert _read_attr(store["ref"].attrs, "accessor-project") == "anndata"
+    assert read_elem(store["ref"]) == ref
+
+
+@pytest.mark.parametrize(
+    "elem", [pd.DataFrame({"a": [1, 2]}), {"x": np.zeros(2)}], ids=["df", "dict"]
+)
+def test_write_child_into_indexed_warns(
+    store: _GroupStorageType, elem: pd.DataFrame | dict[str, np.ndarray]
+) -> None:
+    """Writing a child directly bypasses the names array, so readers ignore it."""
+    write_elem(store, "elem", elem, compat="0.14")
+    with pytest.warns(ad.WriteWarning, match=r"readers will ignore it"):
+        write_elem(cast("_GroupStorageType", store["elem"]), "new", np.ones(2))
+
+
+@dataclass(frozen=True)
+class ExtMetaAcc(MetaAcc):
+    """A third-party accessor that `A.to_json` would serialize lossily."""
+
+
+@dataclass(frozen=True)
+class ExtAcc(AdAcc):
+    meta_cls: type[MetaAcc] = ExtMetaAcc
+
+    def to_json(self, ref):
+        if isinstance(ref, ExtMetaAcc):  # whole `obs`/`var`, unlike `A`
+            return ["ext", ref.dim]
+        return ["ext", *super().to_json(ref)]
+
+    def from_json(self, data, *, vec=None):
+        assert data[0] == "ext"
+        if len(data) == 2 and data[1] in {"obs", "var"}:
+            return getattr(self, data[1])
+        return super().from_json(data[1:], vec=vec)
+
+
+@pytest.fixture
+def registered_acc(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> AdAcc:
+    """Pretend that the project `ext` defining `ExtMetaAcc` registered an `AdAcc`.
+
+    Override `adacc` (default: `ExtAcc()`) or the project name `dist` via indirect parametrization.
+    """
+    from anndata.acc import _entry_points
+
+    params = getattr(request, "param", {})
+    adacc = cast("AdAcc", params.get("adacc", ExtAcc()))
+    ep = SimpleNamespace(name="ext", module=ExtMetaAcc.__module__, load=lambda: adacc)
+    dist = params.get("dist", "ext")
+    monkeypatch.setattr(_entry_points, "_entry_points", lambda: [(ep, dist)])
+    return adacc
+
+
+# `obs` has no writer of its own, so like mudata’s `ModMapAcc`, it dispatches via `RefAcc`
+@pytest.mark.parametrize(
+    "get_ref", [lambda a: a.obs["ct"], lambda a: a.obs], ids=["AdRef", "RefAcc"]
+)
+def test_accessor_ext_roundtrip(
+    store: _GroupStorageType, registered_acc: AdAcc, get_ref: Callable[[AdAcc], object]
+) -> None:
+    ref = get_ref(registered_acc)
+    write_elem(store, "ref", ref, compat="0.14")
+    assert _read_attr(store["ref"].attrs, "accessor-project") == "ext"
+    assert read_elem(store["ref"]) == ref
+
+
+def test_accessor_ext_unregistered(store: _GroupStorageType) -> None:
+    with pytest.raises(TypeError, match=r"no 'anndata\.acc' entry point"):
+        write_elem(store, "ref", ExtAcc().obs["ct"], compat="0.14")
+
+
+@pytest.mark.parametrize("registered_acc", [dict(adacc=A)], indirect=True)
+@pytest.mark.usefixtures("registered_acc")
+def test_accessor_ext_lossy(store: _GroupStorageType) -> None:
+    """A project whose `AdAcc` drops information (here: the subclass) can’t write."""
+    with pytest.raises(TypeError, match=r"lossily"):
+        write_elem(store, "ref", ExtAcc().obs["ct"], compat="0.14")
+
+
+@pytest.mark.parametrize("registered_acc", [dict(dist="other")], indirect=True)
+def test_accessor_ext_misnamed(store: _GroupStorageType, registered_acc: AdAcc) -> None:
+    """Entry points must be named after their project."""
+    with pytest.raises(ValueError, match=r"named after the project.*'other'"):
+        write_elem(store, "ref", registered_acc.obs["ct"], compat="0.14")
 
 
 # Can't instantiate cupy types at the top level, so converting them within the test
@@ -762,7 +872,7 @@ def test_categorical_order_type(store):
     assert read_elem(store["unordered"]).ordered is False
 
 
-def test_override_specification():
+def test_override_specification() -> None:
     """Test that trying to overwrite an existing encoding raises an error."""
     from copy import deepcopy
 
@@ -1008,7 +1118,7 @@ def test_h5_unchunked(
 
 
 @pytest.mark.zarr_io
-def test_write_auto_sharded():
+def test_write_auto_sharded() -> None:
     store = MemoryStore()
     adata = gen_adata((100, 10), **GEN_ADATA_NO_XARRAY_ARGS)
     with ad.settings.override(auto_shard_zarr_v3=True):
@@ -1022,7 +1132,7 @@ def test_write_auto_sharded():
     Version(version("zarr")) < Version("3.1.4"),
     reason="autosharding with chosen size was not available",
 )
-def test_write_auto_sharded_size():
+def test_write_auto_sharded_size() -> None:
     z = zarr.open_group(MemoryStore())
     ad.io.write_elem(z, "two_shards", np.arange(101), dataset_kwargs={"chunks": (7,)})
     two_shards = z["two_shards"]
@@ -1034,7 +1144,7 @@ def test_write_auto_sharded_size():
 
 
 @pytest.mark.zarr_io
-def test_write_shards_by_default():
+def test_write_shards_by_default() -> None:
     store = MemoryStore()
     adata = gen_adata((100, 10), **GEN_ADATA_NO_XARRAY_ARGS)
     ad.settings.reset("auto_shard_zarr_v3")
@@ -1047,7 +1157,7 @@ def test_write_shards_by_default():
     Version(version("zarr")) < Version("3.1.4"),
     reason="autosharding with chosen size was not available",
 )
-def test_write_auto_sharded_size_sparse():
+def test_write_auto_sharded_size_sparse() -> None:
     z = zarr.open_group(MemoryStore())
     mat = sparse.random(
         1000, 1000, density=0.5, format="csr", random_state=np.random.default_rng(42)

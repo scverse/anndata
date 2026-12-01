@@ -52,6 +52,10 @@ extensions = [
     "IPython.sphinxext.ipython_console_highlighting",
     *(p.stem for p in _extension_dir.glob("*.py")),
 ]
+myst_enable_extensions = [
+    *scverse_doc.config.DEFAULTS.myst_enable_extensions,
+    "attrs_inline",
+]
 myst_heading_anchors = 3
 
 # Generate the API documentation when building
@@ -110,6 +114,7 @@ intersphinx_mapping = intersphinx("mudata", core=False) | dict(
     kvikio=("https://docs.rapids.ai/api/kvikio/stable/", None),
     loompy=("https://linnarssonlab.org/loompy", None),
     obstore=("https://developmentseed.org/obstore/latest/", None),
+    packaging=("https://packaging.pypa.io/en/stable/", None),
     scverse_misc=("https://scverse-misc.readthedocs.io/stable", None),
     sklearn=("https://scikit-learn.org/stable", None),
     xarray=("https://docs.xarray.dev/en/stable", None),
@@ -130,6 +135,8 @@ xref_overrides = {
     },
     # Can’t use `set_module` for `type`s. When moving out of .experimental, define in actual location.
     "anndata._types.StorageType": "anndata.experimental.StorageType",
+    #### packaging (unqualified `:class:`Version`` in inherited `Version` docstrings)
+    "Version": "packaging.version.Version",
     #### zarr
     "zarr.core.group.StoreLike": "zarr.storage.StoreLike",
     #### h5py
@@ -156,8 +163,12 @@ nitpick_ignore = [  # APIs without an intersphinx entry
     ("py:class", "anndata._core.raw.Raw"),
     ("py:class", "pandas.api.typing.NAType"),
     ("py:class", "anndata.utils.Default"),
+    ("py:class", "anndata.experimental.multi_files._anncollection.LazyAttrData"),
+    # recursive, so sphinx-autodoc-typehints doesn’t expand it
+    ("py:type", "anndata.experimental.multi_files._anncollection.ConvertType"),
     # TODO: remove zappy support; the zappy repo is archived
     ("py:class", "anndata.compat.ZappyArray"),
+    ("py:class", "'0.1.0'})"),  # https://github.com/sphinx-doc/sphinx/issues/14159
     #### type variables (in generic bases, PEP 695 ones are rendered as `typing.*`)
     *(t for v in "DIMR" for t in [("py:class", v), ("py:obj", f"typing.{v}")]),
 ]

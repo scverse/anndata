@@ -23,13 +23,13 @@ jobs:
       envs: ${{ steps.get-envs.outputs.envs }}
     steps:
       - &clone
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
       - &setup-uv
-        uses: astral-sh/setup-uv@18d369b23da25a81e9458561248e1aafff6a70fa # v10.3.1
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
       - id: get-envs
@@ -50,9 +50,10 @@ jobs:
         env: ${{ fromJSON(needs.get-environments.outputs.envs) }}
         io_mark: ["zarr_io", "not zarr_io", "dask_distributed"] # dask_distributed should not be run with -n auto as it uses a client with processes
         exclude:
-          - { env: { name: "hatch-test.array_api" }, io_mark: "dask_distributed" }
+          - env: { name: "hatch-test.array_api" }
+            io_mark: "dask_distributed"
     permissions:
-      id-token: write  # for codecov OIDC
+      id-token: write # for codecov OIDC
     env:
       # environment variables for use in codecov’s env_vars tagging
       ENV_NAME: ${{ matrix.env.name }}
@@ -80,7 +81,7 @@ jobs:
 
       - name: Upload test results
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@v7.1.1
         with:
           report_type: test_results
           env_vars: ENV_NAME,IO_MARK
@@ -89,7 +90,7 @@ jobs:
           fail_ci_if_error: true
 
       - name: Upload coverage data
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@v7.1.1
         with:
           env_vars: ENV_NAME,IO_MARK
           files: test-data/coverage.xml
@@ -103,9 +104,9 @@ jobs:
       - *clone
 
       - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        uses: actions/setup-python@v7.1.0
         with:
-          python-version: '3.x'
+          python-version: "3.x"
           cache: pip
 
       - name: Install build tools and requirements
@@ -131,6 +132,6 @@ jobs:
       actions: read
     runs-on: ubuntu-latest
     steps:
-      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+      - uses: re-actors/alls-green@v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}

@@ -18,6 +18,7 @@ from .._core.anndata import AnnData
 from .._core.file_backing import filename
 from .._core.sparse_dataset import BaseCompressedSparseDataset
 from .._core.storage import _check_x_and_layers_are_2d_on_write
+from .._write_compat import WriteCompat, WriteFeatures
 from ..compat import (
     CSMatrix,
     _clean_uns,
@@ -36,7 +37,7 @@ from .utils import (
     no_write_dataset_2d,
     report_read_key_on_error,
     report_write_key_on_error,
-    write_subelems,
+    write_use,
 )
 
 if TYPE_CHECKING:
@@ -46,7 +47,8 @@ if TYPE_CHECKING:
 
     from .._core.raw import Raw
     from .._types import StorageType
-    from ..acc import AdRef, MapAcc, RefAcc
+    from ..acc import AdAcc, AdRef, MapAcc, RefAcc
+    from ..types import WriteCompatStr
     from ..typing import RWAble
 
 
@@ -58,10 +60,17 @@ def write_h5ad(  # noqa: PLR0912
     as_dense: Sequence[str] = (),
     convert_strings_to_categoricals: bool = True,
     dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
-    elem: AdRef | RefAcc | MapAcc | Sequence[AdRef | RefAcc | MapAcc] | None = None,
+    use: AdRef
+    | RefAcc
+    | MapAcc
+    | AdAcc
+    | Sequence[AdRef | RefAcc | MapAcc | AdAcc]
+    | None = None,
+    compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
     **kwargs,
 ) -> None:
     """See :meth:`~anndata.AnnData.write_h5ad`."""
+    compat = WriteFeatures(compat)
     _check_x_and_layers_are_2d_on_write(adata)
     if isinstance(as_dense, str):
         as_dense = [as_dense]
@@ -81,9 +90,9 @@ def write_h5ad(  # noqa: PLR0912
             adata.strings_to_categoricals(adata.raw.var)
     dataset_kwargs = {**dataset_kwargs, **kwargs}
     filepath = Path(filepath)
-    if elem is not None:
+    if use is not None:
         with h5py.File(filepath, "r+") as f:
-            write_subelems(f, adata, elem, dataset_kwargs=dataset_kwargs)
+            write_use(f, adata, use, dataset_kwargs=dataset_kwargs, compat=compat)
         return
     mode = "a" if adata.isbacked else "w"
     if adata.isbacked:  # close so that we can reopen below
@@ -96,33 +105,39 @@ def write_h5ad(  # noqa: PLR0912
         f = cast("h5py.Group", f["/"])
         f.attrs.setdefault("encoding-type", "anndata")
         f.attrs.setdefault("encoding-version", "0.1.0")
-        for k, value in iter_outer(adata):
-            _check_has_no_slash_key(k, value)
+        for k, elem in iter_outer(adata):
+            _check_has_no_slash_key(k, elem, compat=compat)
 
             if k == "raw":
                 if adata.raw is not None:
                     _write_raw(
-                        f, adata.raw, as_dense=as_dense, dataset_kwargs=dataset_kwargs
+                        f,
+                        adata.raw,
+                        as_dense=as_dense,
+                        dataset_kwargs=dataset_kwargs,
+                        compat=compat,
                     )
                 continue
 
             if k == "layers":
-                assert isinstance(value, MutableMapping)
-                if None in value:
+                assert isinstance(elem, MutableMapping)
+                if None in elem:
                     _write_x(
                         f,
                         adata,  # accessing adata.X reopens adata.file if it’s backed
                         is_backed=adata.isbacked and adata.filename == filepath,
                         as_dense=as_dense,
                         dataset_kwargs=dataset_kwargs,
+                        compat=compat,
                     )
-                value = {k: v for k, v in value.items() if k is not None}
+                elem = {k: v for k, v in elem.items() if k is not None}
 
             write_elem(
                 f,
                 k,
-                dict(value) if isinstance(value, MutableMapping) else value,
+                dict(elem) if isinstance(elem, MutableMapping) else elem,
                 dataset_kwargs=dataset_kwargs,
+                compat=compat,
             )
 
 
@@ -133,6 +148,7 @@ def _write_x(
     is_backed: bool,
     as_dense: Container[str],
     dataset_kwargs: Mapping[str, Any],
+    compat: WriteFeatures,
 ) -> None:
     if "X" in as_dense and isinstance(adata.X, CSMatrix | BaseCompressedSparseDataset):
         write_sparse_as_dense(f, "X", adata.X, dataset_kwargs=dataset_kwargs)
@@ -141,7 +157,7 @@ def _write_x(
     elif adata.X is None:
         f.pop("X", None)
     else:
-        write_elem(f, "X", adata.X, dataset_kwargs=dataset_kwargs)
+        write_elem(f, "X", adata.X, dataset_kwargs=dataset_kwargs, compat=compat)
 
 
 def _write_raw(
@@ -150,16 +166,19 @@ def _write_raw(
     *,
     as_dense: Container[str],
     dataset_kwargs: Mapping[str, Any],
+    compat: WriteFeatures,
 ) -> None:
     if "raw/X" in as_dense and isinstance(
         raw.X, CSMatrix | BaseCompressedSparseDataset
     ):
         g = f.require_group("raw")
         write_sparse_as_dense(g, "X", raw.X, dataset_kwargs=dataset_kwargs)
-        write_elem(g, "var", raw.var, dataset_kwargs=dataset_kwargs)
-        write_elem(g, "varm", dict(raw.varm), dataset_kwargs=dataset_kwargs)
+        write_elem(g, "var", raw.var, dataset_kwargs=dataset_kwargs, compat=compat)
+        write_elem(
+            g, "varm", dict(raw.varm), dataset_kwargs=dataset_kwargs, compat=compat
+        )
     else:
-        write_elem(f, "raw", raw, dataset_kwargs=dataset_kwargs)
+        write_elem(f, "raw", raw, dataset_kwargs=dataset_kwargs, compat=compat)
 
 
 @report_write_key_on_error
@@ -345,7 +364,7 @@ def _read_raw(
     rdasp: Callable[[h5py.Dataset], CSMatrix] | None = None,
     *,
     attrs: Collection[str] = ("X", "var", "varm"),
-) -> dict:
+) -> dict[str, Any]:  # any: Raw will go
     raw: dict[str, RWAble] = {}
     if "X" in attrs and "raw/X" in f:
         if "raw/X" in as_sparse:

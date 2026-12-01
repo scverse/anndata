@@ -16,6 +16,7 @@ from zarr.errors import GroupNotFoundError
 
 from .._core.anndata import AnnData
 from .._warnings import OldFormatWarning
+from .._write_compat import WriteCompat, WriteFeatures
 from ..compat import _clean_uns, _from_fixed_length_strings
 from ..experimental import read_dispatched, write_dispatched
 from ..utils import warn
@@ -25,7 +26,7 @@ from .utils import (
     filter_callback,
     no_write_dataset_2d,
     report_read_key_on_error,
-    write_subelems,
+    write_use,
 )
 
 if TYPE_CHECKING:
@@ -35,7 +36,8 @@ if TYPE_CHECKING:
     from zarr.storage import StoreLike
 
     from .._types import _GroupStorageType
-    from ..acc import AdRef, MapAcc, RefAcc
+    from ..acc import AdAcc, AdRef, MapAcc, RefAcc
+    from ..types import WriteCompatStr
     from ..typing import RWAble
 
 from importlib.metadata import version
@@ -99,7 +101,13 @@ def write_zarr(
     chunks: tuple[int | None, ...] | None = None,
     convert_strings_to_categoricals: bool = True,
     consolidate_metadata: bool = True,
-    elem: AdRef | RefAcc | MapAcc | Sequence[AdRef | RefAcc | MapAcc] | None = None,
+    use: AdRef
+    | RefAcc
+    | MapAcc
+    | AdAcc
+    | Sequence[AdRef | RefAcc | MapAcc | AdAcc]
+    | None = None,
+    compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
     **ds_kwargs,
 ) -> None:
     """See :meth:`~anndata.AnnData.write_zarr`."""
@@ -121,16 +129,29 @@ def write_zarr(
 
     with fast_zarr_context():
         # TODO: Use spec writing system for this
-        if elem is not None:
+        if use is not None:
             # stale consolidated metadata would hide the newly written element
             consolidate_metadata |= is_group_consolidated(zarr.open_group(store))
             f = zarr.open_group(store, mode="r+", use_consolidated=False)
-            write_subelems(f, adata, elem, dataset_kwargs=ds_kwargs)
+            write_use(
+                f,
+                adata,
+                use,
+                dataset_kwargs=ds_kwargs,
+                compat=WriteFeatures(compat),
+            )
         else:
             f = zarr.open_group(store, mode="w")
             f.attrs.setdefault("encoding-type", "anndata")
             f.attrs.setdefault("encoding-version", "0.1.0")
-            write_dispatched(f, "/", adata, callback=callback, dataset_kwargs=ds_kwargs)
+            write_dispatched(
+                f,
+                "/",
+                adata,
+                callback=callback,
+                dataset_kwargs=ds_kwargs,
+                compat=compat,
+            )
         if consolidate_metadata:
             with warnings.catch_warnings():
                 # Consolidated metadata will soon be a zarr convention/spec and should be safe to write.
@@ -215,7 +236,10 @@ def read_zarr(
 
         # Backwards compat (should figure out which version)
         if "raw.X" in f:
-            raw = AnnData(**_read_legacy_raw(f, adata.raw, read_dataframe, read_elem))
+            legacy_raw = _read_legacy_raw(f, adata.raw, read_dataframe, read_elem)
+            # a modern `adata.raw` would have raised
+            assert isinstance(legacy_raw, dict)
+            raw = AnnData(**legacy_raw)
             raw.obs_names = adata.obs_names
             adata.raw = raw
 
@@ -253,7 +277,9 @@ def read_dataframe_legacy(dataset: zarr.Array) -> pd.DataFrame:
         "Consider rewriting it."
     )
     warn(msg, OldFormatWarning)
-    df = pd.DataFrame(_from_fixed_length_strings(dataset[()]))
+    value = dataset[()]
+    assert isinstance(value, np.ndarray), "legacy dataframes are structured arrays"
+    df = pd.DataFrame(_from_fixed_length_strings(value))
     return df.set_index(df.columns[0])
 
 
