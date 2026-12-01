@@ -81,3 +81,20 @@ def test_read_filter_invalid(
     getattr(adata, f"write_{diskfmt}")(diskfmt_store)
     with pytest.raises(ValueError, match=match):
         getattr(ad.io, f"read_{diskfmt}")(diskfmt_store, filter=filter)
+
+
+@pytest.mark.parametrize("as_tuple", [False, True], ids=["bare", "tuple"])
+def test_read_filter_mask(
+    adata: ad.AnnData,
+    diskfmt: Literal["h5ad", "zarr"],
+    diskfmt_store: Path | MemoryStore,
+    *,
+    as_tuple: bool,
+) -> None:
+    getattr(adata, f"write_{diskfmt}")(diskfmt_store)
+    obs = adata.obs["keep"].to_numpy()
+    var = adata.var["keep"].to_numpy()
+    read = getattr(ad.io, f"read_{diskfmt}")(
+        diskfmt_store, filter=(obs, var) if as_tuple else obs
+    )
+    assert_equal(read, adata[obs, var if as_tuple else slice(None)])

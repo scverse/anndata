@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from typing import Any
 
+    from numpy.typing import ArrayLike
     from zarr.storage import StoreLike
 
     from .._types import ReadCallback, _GroupStorageType
@@ -185,7 +186,10 @@ def _add_packed_store_note(e: BaseException, store: StoreLike) -> None:
 def read_zarr(
     store: StoreLike | zarr.Group,
     *,
-    filter: AdRef | Sequence[AdRef] | None = None,
+    filter: AdRef
+    | ArrayLike
+    | tuple[AdRef | ArrayLike, AdRef | ArrayLike]
+    | None = None,
 ) -> AnnData:
     """\
     Read from a hierarchical Zarr array store.
@@ -196,15 +200,16 @@ def read_zarr(
         The filename, a :class:`~typing.MutableMapping`, or a Zarr storage class.
     filter
         Only read the observations and/or variables selected by boolean `obs`/`var` columns,
-        e.g. `A.obs["keep"]` or `[A.obs["keep"], A.var["highly_variable"]]`.
-        Multiple columns along the same axis are combined with logical and.
+        e.g. `A.obs["keep"]` or `(A.obs["keep"], A.var["highly_variable"])`,
+        or by boolean masks: a bare mask selects observations, a tuple is `(obs_mask, var_mask)`.
+        Multiple selections along the same axis are combined with logical and.
     """
 
     def callback(func, elem_name: str, elem, iospec):
         """Read with handling for backwards compat"""
         if iospec.encoding_type == "anndata" or elem_name.endswith("/"):
             attrs: dict[str, Any] = {
-                k: read_dispatched(v, callback)
+                k: read_dispatched(v, read_callback)
                 for k, v in dict(elem).items()
                 if not k.startswith("raw.")
             }

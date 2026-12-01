@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
     import h5py
     import zarr
+    from numpy.typing import ArrayLike
     from pandas.core.dtypes.dtypes import BaseMaskedDtype
 
     from .. import AnnData
@@ -414,28 +415,35 @@ def _resolve_use(  # noqa: PLR0911, PLR0912
 
 def filter_callback(
     f: _GroupStorageType,
-    filter: AdRef | Sequence[AdRef],
+    filter: AdRef | ArrayLike | tuple[AdRef | ArrayLike, AdRef | ArrayLike],
     callback: ReadCallback,
 ) -> ReadCallback:
-    """Wrap `callback` to only read the obs/var subset selected by the boolean `obs`/`var` columns in `filter`."""
+    """Wrap `callback` to only read the obs/var subset selected by `filter`.
+
+    `filter` is boolean `obs`/`var` column(s) or boolean mask(s).
+    A bare mask filters `obs`; in a tuple, masks are positional: `(obs, var)`.
+    """
     from .._settings import settings
     from ..acc import AdRef, MetaAcc
     from .specs import read_elem
     from .specs.registry import read_elem_partial
 
     masks: dict[str, np.ndarray] = {}
-    for ref in [filter] if isinstance(filter, AdRef) else filter:
+    refs = filter if isinstance(filter, tuple) else (filter,)
+    for i, ref in enumerate(refs):
         match ref:
             case AdRef(acc=MetaAcc(dim=dim), idx=str() as col):
                 mask = cast(
-                    "pd.api.extensions.ExtensionArray",
+                    "np.typing.NDArray[np.bool]",
                     read_elem(cast("_GroupStorageType", f[dim])[col]),
                 )
-            case _:
+            case AdRef():
                 msg = (
                     f"Cannot filter by {ref!r}: only `obs`/`var` columns are supported."
                 )
                 raise ValueError(msg)
+            case _:
+                dim, mask = ("obs", "var")[i], np.asarray(ref)
         if not pd.api.types.is_bool_dtype(mask):
             msg = f"Cannot filter by {ref!r}: it is not a boolean column."
             raise ValueError(msg)

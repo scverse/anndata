@@ -45,6 +45,8 @@ if TYPE_CHECKING:
     from os import PathLike
     from typing import Any, Literal
 
+    from numpy.typing import ArrayLike
+
     from .._core.raw import Raw
     from .._types import ReadCallback, StorageType
     from ..acc import AdAcc, AdRef, MapAcc, RefAcc
@@ -250,7 +252,10 @@ def read_h5ad(
     as_sparse: Sequence[str] = (),
     as_sparse_fmt: type[CSMatrix] = sparse.csr_matrix,
     chunk_size: int = 6000,  # TODO, probably make this 2d chunks
-    filter: AdRef | Sequence[AdRef] | None = None,
+    filter: AdRef
+    | ArrayLike
+    | tuple[AdRef | ArrayLike, AdRef | ArrayLike]
+    | None = None,
 ) -> AnnData:
     """\
     Read `.h5ad`-formatted hdf5 file.
@@ -284,8 +289,9 @@ def read_h5ad(
         loading speed.
     filter
         Only read the observations and/or variables selected by boolean `obs`/`var` columns,
-        e.g. `A.obs["keep"]` or `[A.obs["keep"], A.var["highly_variable"]]`.
-        Multiple columns along the same axis are combined with logical and.
+        e.g. `A.obs["keep"]` or `(A.obs["keep"], A.var["highly_variable"])`,
+        or by boolean masks: a bare mask selects observations, a tuple is `(obs_mask, var_mask)`.
+        Multiple selections along the same axis are combined with logical and.
     """
     if filter is not None and (backed not in {None, False} or as_sparse):
         msg = "`filter` is not supported together with `backed` or `as_sparse`."
@@ -320,7 +326,7 @@ def read_h5ad(
                 attrs: dict[str, Any] = {
                     # This is covering up backwards compat in the anndata initializer
                     # In most cases we should be able to call `func(elen[k])` instead
-                    k: read_dispatched(elem[k], callback)
+                    k: read_dispatched(elem[k], read_callback)
                     for k in elem
                     if not k.startswith("raw.")
                 }
