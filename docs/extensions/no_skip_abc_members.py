@@ -24,5 +24,6 @@ def autodoc_skip_member(
     return None
 
 
-def setup(app: Sphinx):
+def setup(app: Sphinx) -> dict[str, bool]:
     app.connect("autodoc-skip-member", autodoc_skip_member)
+    return dict(parallel_read_safe=True)
