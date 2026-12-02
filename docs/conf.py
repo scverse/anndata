@@ -88,6 +88,7 @@ typehints_defaults = "braces"
 always_use_bars_union = True  # use `|`, not `Union` in types even when on Python ≤3.14
 todo_include_todos = False
 nitpicky = True  # Report broken links
+suppress_warnings = ["scanpydoc.deprecated"]  # migrated to scverse-doc on main
 nitpick_ignore = [  # APIs without an intersphinx entry
     # These APIs aren’t actually documented
     ("py:class", "anndata._core.raw.Raw"),
@@ -149,6 +150,9 @@ qualname_overrides = {
     "types.EllipsisType": ("py:data", "Ellipsis"),
     "h5py._hl.group.Group": "h5py.Group",
     "h5py._hl.files.File": "h5py.File",
+    "h5py._hl.dataset.AsTypeView": ("py:meth", "h5py.Dataset.astype"),
+    "h5py._hl.dataset.AsStrView": ("py:meth", "h5py.Dataset.asstr"),
+    "zarr.core.group.StoreLike": "zarr.storage.StoreLike",
     "h5py._hl.dataset.Dataset": "h5py.Dataset",
     "anndata._core.anndata.AnnData": "anndata.AnnData",
     **{

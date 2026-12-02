@@ -54,5 +54,6 @@ def no_skip_abc_members(  # noqa: PLR0917
     return None
 
 
-def setup(app: Sphinx) -> None:
+def setup(app: Sphinx) -> dict[str, bool]:
     app.connect("autodoc-skip-member", no_skip_abc_members)
+    return dict(parallel_read_safe=True)

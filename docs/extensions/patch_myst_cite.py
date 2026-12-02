@@ -29,5 +29,6 @@ def cite_role(  # noqa: PLR0917
     return [node], []
 
 
-def setup(app: Sphinx):
+def setup(app: Sphinx) -> dict[str, bool]:
     app.add_role("cite", cite_role, override=True)
+    return dict(parallel_read_safe=True)

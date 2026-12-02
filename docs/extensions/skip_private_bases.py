@@ -14,9 +14,10 @@ def skip_private_bases(
         for b in bases
         if b is not object
         if get_origin(b) is not Generic
-        if not b.__name__.startswith("_")
+        if not getattr(b, "__name__", str(b)).startswith("_")
     ]
 
 
-def setup(app: Sphinx) -> None:
+def setup(app: Sphinx) -> dict[str, bool]:
     app.connect("autodoc-process-bases", skip_private_bases)
+    return dict(parallel_read_safe=True)
