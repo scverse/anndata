@@ -124,11 +124,11 @@ intersphinx_mapping = dict(
     hdf5plugin=("https://hdf5plugin.readthedocs.io/en/latest/", None),
     loompy=("https://linnarssonlab.org/loompy/", None),
     numpy=("https://numpy.org/doc/stable/", None),
-    pandas=("https://pandas.pydata.org/pandas-docs/stable/", None),
-    python=("https://docs.python.org/3", None),
+    pandas=("https://pandas.pydata.org/pandas-docs/version/2.2/", None),
+    python=("https://docs.python.org/3.12", None),
     scipy=("https://docs.scipy.org/doc/scipy/", None),
     sklearn=("https://scikit-learn.org/stable/", None),
-    zarr=("https://zarr.readthedocs.io/en/stable/", None),
+    zarr=("https://zarr.readthedocs.io/en/v2.18.3/", None),
     xarray=("https://docs.xarray.dev/en/stable/", None),
 )
 qualname_overrides = {
