@@ -323,6 +323,22 @@ def test_return_to_memory_mode(adata: ad.AnnData, backing_h5ad: Path):
     bdata.filename = None
 
 
+def test_return_to_memory_mode_with_raw(adata: ad.AnnData, backing_h5ad: Path):
+    adata.raw = adata.copy()
+    adata.filename = backing_h5ad
+    assert adata.isbacked
+
+    adata.filename = None
+    assert not adata.isbacked
+
+    assert adata.X is not None
+    # `.raw` is not held in memory while backed, but must be loaded
+    # when returning to memory mode instead of being dropped
+    assert adata.raw is not None
+    assert np.array_equal(asarray(adata.raw.X), asarray(adata.X))
+    assert list(adata.raw.var_names) == list(adata.var_names)
+
+
 def test_backed_modification(adata: ad.AnnData, backing_h5ad: Path):
     assert isinstance(adata.X, np.ndarray)
     adata.X[:, 1] = 0  # Make it a little sparse

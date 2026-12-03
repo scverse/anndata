@@ -124,10 +124,21 @@ class AnnDataFileManager:
 
     def _to_memory_mode(self):
         """Close the backing file, forget filename, *do* change to memory mode."""
-        self._adata.X = self._adata.X[()]
+        adata = self._adata
+        adata.X = adata.X[()]
+        raw = adata.raw
+        if raw is not None:
+            # Unlike `.X`, the contents of `.raw` are not held in memory
+            # while the object is backed, so they must be loaded before the
+            # backing file is closed or they would be lost.
+            raw_args = dict(X=to_memory(raw.X), var=raw.var, varm=raw.varm)
         self._file.close()
         self._file = None
         self._filename = None
+        if raw is not None:
+            from .raw import Raw
+
+            adata._raw = Raw(adata, **raw_args)
 
     @property
     def is_open(self) -> bool:

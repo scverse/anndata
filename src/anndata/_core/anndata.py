@@ -1067,6 +1067,8 @@ class AnnData:  # noqa: PLW1641
         - Setting the filename when the filename was previously another name
           moves the backing file from the previous file to the new file.
           If you want to copy the previous file, use `copy(filename='new_filename')`.
+        - Setting the filename to `None` loads the data into memory and
+          closes the backing file.
         """
         return self.file.filename
 
