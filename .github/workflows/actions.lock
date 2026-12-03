@@ -13,7 +13,7 @@ workflows:
         - 'mamba-org/setup-micromamba@v3.2.1'
     '.github/workflows/check-pr.yml':
         - 'actions/checkout@v7.0.1'
-        - 'amannn/action-semantic-pull-request@v6.1.2'
+        - 'amannn/action-semantic-pull-request@v6.1.4'
         - 'dorny/paths-filter@v4.0.3'
         - 'flying-sheep/check@v1.0.5'
         - 'kaisugi/action-regex-match@v1.0.2'
@@ -70,9 +70,9 @@ dependencies:
         commit: 'sha1-4391f3da665fdf50b6810c1a66712fb9ba21aa93'
         owner_id: 44036562
         repo_id: 200437066
-    'amannn/action-semantic-pull-request@v6.1.2':
-        ref: 'v6.1.2'
-        commit: 'sha1-2252a14e810aa9b85c2d560bd7070c802206ecf6'
+    'amannn/action-semantic-pull-request@v6.1.4':
+        ref: 'v6.1.4'
+        commit: 'sha1-66e72920af32222769c386d81f89656ebcb6d6d5'
         owner_id: 4038316
         repo_id: 220418983
     'astral-sh/setup-uv@v10.4.0':
