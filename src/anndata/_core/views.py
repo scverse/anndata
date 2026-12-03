@@ -150,8 +150,11 @@ class ArrayView(_SetItemMixin, np.ndarray):
         *inputs,
         out: tuple[np.ndarray, ...] | None = None,
         **kwargs,
-    ) -> np.ndarray | tuple[np.ndarray, ...]:
+    ) -> np.ndarray | np.generic | tuple[np.ndarray | np.generic, ...]:
         """Makes numpy ufuncs convert all instances of views to plain arrays.
+
+        Since inputs and outputs are converted, results are already plain arrays
+        (or numpy scalars, e.g. for reductions).
 
         See https://numpy.org/devdocs/user/basics.subclassing.html#array-ufunc-for-ufuncs
         """
@@ -162,26 +165,11 @@ class ArrayView(_SetItemMixin, np.ndarray):
                 for arr in arrs
             )
 
-        outputs: tuple[np.ndarray | None, ...]
-        if out is None:
-            outputs = (None,) * ufunc.nout
-        else:
+        if out is not None:
             out = tuple(convert_all(out))
-            outputs = out
-
-        results = super().__array_ufunc__(
+        return super().__array_ufunc__(
             ufunc, method, *convert_all(inputs), out=out, **kwargs
         )
-        if results is NotImplemented:
-            return NotImplemented
-
-        if ufunc.nout == 1:
-            results = (results,)
-        results = tuple(
-            (np.asarray(result) if output is None else output)
-            for result, output in zip(results, outputs, strict=True)
-        )
-        return results[0] if len(results) == 1 else results
 
     def keys(self) -> tuple[str, ...]:
         # it’s a structured array
