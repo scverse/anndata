@@ -250,6 +250,27 @@ def read_zarr_array(
 ) -> DaskArray:
     import dask.array as da
 
+    # zarr refuses `.chunks`/`.shards` on rectilinear grids, and `da.from_zarr` reads them.
+    # TODO: drop for `da.from_zarr` + a dask lower bound once dask/dask#12582 is released
+    if (
+        elem.metadata.zarr_format == 3
+        and elem.metadata.chunk_grid.to_dict()["name"] == "rectilinear"
+    ):
+        layout = (
+            elem.write_chunk_sizes
+            if chunks is None
+            else tuple(
+                compute_chunk_layout_for_axis_size(c, s)
+                for c, s in zip(resolve_chunks(elem, chunks), elem.shape, strict=True)
+            )
+        )
+        return da.map_blocks(
+            partial(_read_zarr_block, elem),
+            dtype=elem.dtype,
+            chunks=layout,
+            meta=np.array([], dtype=elem.dtype),
+        )
+
     if chunks is None:
         if hasattr(elem, "shards") and (elem.shards is not None):
             chunks = elem.shards
@@ -257,6 +278,10 @@ def read_zarr_array(
             chunks = elem.chunks
 
     return da.from_zarr(elem, chunks=chunks)
+
+
+def _read_zarr_block(elem: zarr.Array, block_info: BlockInfo) -> np.typing.NDArray:
+    return elem[tuple(slice(*loc) for loc in block_info[None]["array-location"])]
 
 
 def _gen_xarray_dict_iterator_from_elems(
