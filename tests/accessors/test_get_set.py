@@ -49,17 +49,23 @@ needs_dask = pytest.mark.skipif(not find_spec("dask"), reason="dask not installe
 ND_PATHS: list[tuple[AdRef, Callable[[AnnData], object]]] = [
     (A.X[:, :], lambda ad: ad.X),
     (A.X[:, "gene-3"], lambda ad: ad[:, "gene-3"].X),
+    (A.X[:, 3], lambda ad: ad[:, 3].X),
     (A.X["cell-5", :], lambda ad: ad["cell-5"].X),
+    (A.X[4, :], lambda ad: ad[4, :].X),
     (A.layers["a"][:, :], lambda ad: ad.layers["a"]),
     (A.layers["a"][:, "gene-18"], lambda ad: ad[:, "gene-18"].layers["a"]),
+    (A.layers["a"][:, 15], lambda ad: ad[:, 15].layers["a"]),
     (A.layers["a"]["cell-77", :], lambda ad: ad["cell-77"].layers["a"]),
+    (A.layers["a"][70, :], lambda ad: ad[70].layers["a"]),
     (A.obsm["umap"][0], lambda ad: asarray(ad.obsm["umap"])[:, 0]),
     (A.obsm["umap"][1], lambda ad: asarray(ad.obsm["umap"])[:, 1]),
     (A.obsm["umap"][-1], lambda ad: asarray(ad.obsm["umap"])[:, -1]),
     (A.obsm["umap"][-2], lambda ad: asarray(ad.obsm["umap"])[:, -2]),
     (A.varp["cons"][:, :], lambda ad: asarray(ad.varp["cons"])),
     (A.varp["cons"]["gene-46", :], lambda ad: asarray(ad.varp["cons"])[46, :]),
+    (A.varp["cons"][46, :], lambda ad: asarray(ad.varp["cons"])[46, :]),
     (A.varp["cons"][:, "gene-46"], lambda ad: asarray(ad.varp["cons"])[:, 46]),
+    (A.varp["cons"][:, 46], lambda ad: asarray(ad.varp["cons"])[:, 46]),
 ]
 
 DF_PATHS: list[tuple[AdRef, Callable[[AnnData], object]]] = [

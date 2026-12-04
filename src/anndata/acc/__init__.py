@@ -56,14 +56,15 @@ if TYPE_CHECKING:
 
 type Axes = Collection[Literal["obs", "var"]]
 
-type Idx2D = tuple[str | slice, slice] | tuple[slice, str | slice]
+type Idx2D = tuple[str | int | slice, slice] | tuple[slice, str | int | slice]
 """Index along the full length of one or both AnnData dimensions, resulting in a 1D or 2D array.
 
 E.g. `a[:, "c"]`, `a["b", :]`, or `a[:, :]`
 """
 
 type Idx2DList = (
-    tuple[list[str] | pd.Index[str], slice] | tuple[slice, list[str] | pd.Index[str]]
+    tuple[list[str | int] | pd.Index[str], slice]
+    | tuple[slice, list[str | int] | pd.Index[str]]
 )
 type IdxMultiList = list[int] | pd.Index[int] | tuple[slice, list[int] | pd.Index[int]]
 
@@ -381,16 +382,16 @@ class LayerAcc[R: AdRef[Idx2D, AnnDataLike]](
             msg = f"Unsupported index {idx!r} is not a tuple. Did you mean `{self}[{idx!r}, :]`?"
             raise TypeError(msg)
         for dim_idx in idx:
-            if isinstance(dim_idx, str):
+            if isinstance(dim_idx, str | int):
                 continue
             if isinstance(dim_idx, slice) and dim_idx == slice(None):
                 continue
             msg = f"Unsupported dimension index {dim_idx!r} in index {idx!r} (not `:` or a string)"
             raise ValueError(msg)
         match idx:
-            case slice(), str():
+            case slice(), str() | int():
                 return {"obs"}
-            case str(), slice():
+            case str() | int(), slice():
                 return {"var"}
             case slice(), slice():
                 return {"obs", "var"}
@@ -828,7 +829,7 @@ class GraphAcc[R: AdRef[Idx2D, AnnDataLikeMetadataOnly]](
     """Key this accessor refers to, e.g. `A.obsp['x'].k == 'x'`."""
 
     def process_idx(self, idx: Idx2D, /) -> Idx2D:
-        if not all(isinstance(i, str | slice) for i in idx):
+        if not all(isinstance(i, str | int | slice) for i in idx):
             msg = f"Unsupported index {idx!r}"
             raise TypeError(msg)
         if sum(isinstance(i, slice) for i in idx) not in {1, 2}:
@@ -886,8 +887,12 @@ class GraphAcc[R: AdRef[Idx2D, AnnDataLikeMetadataOnly]](
         match idx:
             case str() as i, slice() as j:
                 sub = full[np.array([index.get_loc(i)]), j]
+            case int() as i, slice() as j:
+                sub = full[np.array([i]), j]
             case slice() as i, str() as j:
                 sub = full[i, np.array([index.get_loc(j)])]
+            case slice() as i, int() as j:
+                sub = full[i, np.array([j])]
             case slice() as i, slice() as j:
                 sub = full[i, j]
             case _:  # pragma: no cover

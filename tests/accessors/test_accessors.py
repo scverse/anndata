@@ -275,7 +275,6 @@ def test_match(*, obj: object, expected: object) -> None:
         pytest.param(lambda a: a.obsm["a"][True], id="obsm-bool"),
         pytest.param(lambda a: a.obsm["a"][[True, False]], id="obsm-bool-list"),
         pytest.param(lambda a: a.varp[0], id="varps-nostr"),
-        pytest.param(lambda a: a.varp["x"][0, :], id="varp-nostr-inner"),
         pytest.param(lambda a: a.varp["x"]["a", "b"], id="varp-twostr"),
         pytest.param(lambda a: a.varp["x"][["a"], ["b"]], id="varp-twolists"),
     ],
