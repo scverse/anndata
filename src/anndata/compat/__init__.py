@@ -478,7 +478,8 @@ def _safe_transpose(x):
     This is a workaround for: https://github.com/scipy/scipy/issues/19161
     """
 
-    if isinstance(x, DaskArray) and scipy.sparse.issparse(x._meta):
+    sparse_types = scipy.sparse.spmatrix | scipy.sparse.sparray | CupySparseMatrix
+    if isinstance(x, DaskArray) and isinstance(x._meta, sparse_types):
         return _transpose_by_block(x)
     else:
         return x.T

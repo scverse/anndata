@@ -41,6 +41,7 @@ from anndata.tests.helpers import (
 from anndata.utils import asarray
 
 JaxArray = jnp.ndarray if jnp is not None else None
+MATRIX_PARAMS = BASE_MATRIX_PARAMS + DASK_MATRIX_PARAMS + CUPY_MATRIX_PARAMS
 
 
 if TYPE_CHECKING:
@@ -108,7 +109,7 @@ def make_idx_tuple(idx, axis):
 
 # Will call func(sparse_matrix) so these types should be sparse compatible
 # See array_type if only dense arrays are expected as input.
-@pytest.fixture(params=BASE_MATRIX_PARAMS + DASK_MATRIX_PARAMS + CUPY_MATRIX_PARAMS)
+@pytest.fixture(params=MATRIX_PARAMS)
 def array_type(request):
     return request.param
 
@@ -507,6 +508,7 @@ def test_concatenate_layers_misaligned(array_type, join_type):
     assert_equal(merged.X, merged.layers["a"])
 
 
+@pytest.mark.parametrize("array_type", MATRIX_PARAMS + helpers.DASK_CUPY_MATRIX_PARAMS)
 def test_concatenate_layers_outer(array_type, fill_val):
     # Testing that issue #368 is fixed
     a = AnnData(
