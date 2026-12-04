@@ -405,19 +405,36 @@ def _cp_block_diag(mats, format=None, dtype=None):
     ).asformat(format)
 
 
+def _dask_sparse_fill(shape, fill_value, chunks, meta):
+    import dask.array as da
+
+    cls = type(meta)
+    dtype = np.result_type(meta.dtype, fill_value)
+    blocks = da.full(shape, fill_value, chunks=chunks, dtype=dtype, meta=meta.data)
+
+    def as_sparse(block):
+        return cls(block.shape, dtype=dtype) if fill_value == 0 else cls(block)
+
+    return blocks.map_blocks(as_sparse, meta=meta, dtype=dtype)
+
+
 def _dask_block_diag(mats):
     from itertools import permutations
 
     import dask.array as da
 
+    on_gpu = all(isinstance(x._meta, CupyCSMatrix | CupyArray) for x in mats)
+    csr = CupyCSRMatrix if on_gpu else sparse.csr_matrix
+    meta = csr((0, 0))
     blocks = np.zeros((len(mats), len(mats)), dtype=object)
     for i, j in permutations(range(len(mats)), 2):
-        blocks[i, j] = da.from_array(
-            sparse.csr_matrix((mats[i].shape[0], mats[j].shape[1]))
-        )
+        rows, cols = mats[i], mats[j]
+        shape = rows.shape[0], cols.shape[1]
+        chunks = rows.chunks[0], cols.chunks[1]
+        blocks[i, j] = _dask_sparse_fill(shape, 0, chunks, meta)
     for i, x in enumerate(mats):
-        if not isinstance(x._meta, sparse.csr_matrix):
-            x = x.map_blocks(sparse.csr_matrix)
+        if not isinstance(x._meta, csr):
+            x = x.map_blocks(csr, meta=meta, dtype=x.dtype)
         blocks[i, i] = x
 
     return da.block(blocks.tolist())
@@ -625,7 +642,7 @@ class Reindexer:
         # Fast path for the majority of sparse matrices whose minor-axis is unchunked and is being reindexed.
         # This prevents 0's from being stored explicitly in the sparse matrices when outer joining, for example (see below).
         if (
-            is_sparse_sub := isinstance(el._meta, CSArray | CSMatrix)
+            is_sparse_sub := isinstance(el._meta, CSArray | CSMatrix | CupyCSMatrix)
             and el.chunksize[minor_axis := int(el._meta.format == "csr")]
             == el.shape[minor_axis]
             and axis == minor_axis
@@ -765,7 +782,9 @@ class Reindexer:
             else:
                 return type(el)(np.broadcast_to(np.asarray(fill_value), shape))
 
-        if len(to_fill) > 0 or isinstance(el, CupyCSMatrix):
+        if isinstance(el, CupyCSMatrix):
+            idxmtx_dtype = np.result_type(el.dtype, fill_value)
+        elif len(to_fill) > 0:
             idxmtx_dtype = np.result_type(el.dtype, np.asarray(fill_value).dtype)
         else:
             idxmtx_dtype = np.dtype(bool)
@@ -833,8 +852,9 @@ def default_fill_value(els: Iterable[object]) -> Scalar:
     This is largely due to backwards compat, and might not be the ideal solution.
     """
     if any(
-        isinstance(el, CSMatrix | CSArray)
-        or (isinstance(el, DaskArray) and isinstance(el._meta, CSMatrix | CSArray))
+        isinstance(el._meta, CSMatrix | CSArray | CupyCSMatrix)
+        if isinstance(el, DaskArray)
+        else isinstance(el, CSMatrix | CSArray)
         for el in els
     ):
         return 0
@@ -1099,15 +1119,18 @@ def missing_element(
     off_axis_size: int = 0,
 ) -> NDArray[np.bool_] | DaskArray:
     """Generates value to use when there is a missing element."""
-    should_return_dask = any(isinstance(el, DaskArray) for el in els)
+    dask_el = next((el for el in els if isinstance(el, DaskArray)), None)
     # 0 sized array for in-memory prevents allocating unnecessary memory while preserving broadcasting.
     shape = (n, off_axis_size) if axis == 0 else (off_axis_size, n)
-    if should_return_dask:
+    if dask_el is not None:
         import dask.array as da
 
-        return da.full(
-            shape, default_fill_value(els) if fill_value is None else fill_value
-        )
+        if fill_value is None:
+            fill_value = default_fill_value(els)
+        if isinstance(dask_el._meta, CupyCSMatrix):
+            chunks = tuple(max(1, size) for size in dask_el.chunksize)
+            return _dask_sparse_fill(shape, fill_value, chunks, dask_el._meta)
+        return da.full(shape, fill_value)
     non_numpy_array_apis = {
         a.__array_namespace__()
         for a in els
@@ -1145,12 +1168,10 @@ def outer_concat_aligned_mapping(
             cur_reindexers = reindexers
 
         # Dask needs to create a full array and can't do the size-0 trick
-        off_axis_size = 0
-        if any(isinstance(e, DaskArray) for e in els):
-            if not isinstance(cur_reindexers[0], Reindexer):  # pragma: no cover
-                msg = "Cannot re-index a dask array without a Reindexer"
-                raise ValueError(msg)
-            off_axis_size = cur_reindexers[0].idx.shape[0]
+        has_dask = any(isinstance(e, DaskArray) for e in els)
+        if has_dask and not all(isinstance(r, Reindexer) for r in cur_reindexers):
+            msg = "Cannot re-index a dask array without a Reindexer"
+            raise ValueError(msg)
         # Handling of missing values here is hacky for dataframes
         # We should probably just handle missing elements for all types
         result[k] = concat_arrays(
@@ -1162,9 +1183,9 @@ def outer_concat_aligned_mapping(
                     axis=concat_axis,
                     els=els,
                     fill_value=fill_value,
-                    off_axis_size=off_axis_size,
+                    off_axis_size=len(r.old_idx) if has_dask else 0,
                 )
-                for el, n in zip(els, ns, strict=True)
+                for el, n, r in zip(els, ns, cur_reindexers, strict=True)
             ],
             cur_reindexers,
             axis=concat_axis,

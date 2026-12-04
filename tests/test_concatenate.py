@@ -1729,6 +1729,37 @@ def test_concat_missing_elem_dask_join(join_type):
     assert_equal(result1, result2)
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("fill_value", [None, 7.0])
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+def test_concat_lazy_gpu_sparse(
+    fill_value: float | None, fmt: Literal["csr", "csc"]
+) -> None:
+    x = helpers.as_cupy_sparse_dask_array(np.eye(2, dtype=np.float32), format=fmt)
+    a = AnnData(x, var=pd.DataFrame(index=["a", "b"]), obsp={"graph": x})
+    b = AnnData(x, var=pd.DataFrame(index=["b", "c"]), obsp={"graph": x})
+    a.layers["counts"] = x
+    result = concat(
+        [a, b], join="outer", fill_value=fill_value, pairwise=True, index_unique="-"
+    )
+
+    fill = 0 if fill_value is None else fill_value
+    expected = np.array(
+        [[1, 0, fill], [0, 1, fill], [fill, 1, 0], [fill, 0, 1]], dtype=np.float32
+    )
+    counts = expected.copy()
+    counts[2:] = fill
+    for actual, desired in (
+        (result.X, expected),
+        (result.layers["counts"], counts),
+        (result.obsp["graph"], np.eye(4)),
+    ):
+        assert isinstance(actual, DaskArray)
+        block = actual.compute()
+        assert isinstance(block, CupySparseMatrix)
+        np.testing.assert_array_equal(asarray(block), desired, strict=True)
+
+
 def test_impute_dask(axis_name):
     import dask.array as da
 

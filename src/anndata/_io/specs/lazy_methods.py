@@ -12,7 +12,9 @@ import zarr
 from scipy import sparse
 
 import anndata as ad
+from anndata import compat
 from anndata._core.file_backing import filename, get_elem_name
+from anndata._core.sparse_dataset import _memory_format, get_np_module, is_gpu
 from anndata._core.xarray import DS_UNNAMED_INDEX_NAME, Dataset2D, requires_xarray
 from anndata._io.utils import DfChild, df_children, read_df_index
 from anndata.compat import DaskArray, XDataset, XVariable, pandas_as_str
@@ -20,14 +22,14 @@ from anndata.compat import DaskArray, XDataset, XVariable, pandas_as_str
 from .registry import _LAZY_REGISTRY, IOSpec, read_elem
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
     from typing import Any, Final, Literal
 
+    from anndata._core.sparse_dataset import SparseMatrixType
     from anndata.abc import CSCDataset, CSRDataset
     from anndata.experimental.backed._lazy_arrays import CategoricalArray, MaskedArray
 
     from ..._types import StorageType
-    from ...compat import CSArray, CSMatrix, CupyCSMatrix
     from .registry import LazyDataStructures, LazyReader
 
     BlockInfo = Mapping[
@@ -84,19 +86,27 @@ def make_dask_chunk(
     path_or_sparse_dataset: Path | CSRDataset | CSCDataset,
     elem_name: str,
     block_info: BlockInfo | None = None,
-) -> CSMatrix | CSArray | CupyCSMatrix | np.typing.NDArray:
+    *,
+    sparse_type: Callable[[], type[SparseMatrixType]] | None = None,
+) -> SparseMatrixType | np.typing.NDArray:
     if block_info is None:
         msg = "Block info is required"
         raise ValueError(msg)
     # We need to open the file in each task since `dask` cannot share h5py objects when using `dask.distributed`
     # https://github.com/scverse/anndata/issues/1105
     with maybe_open_h5(path_or_sparse_dataset, elem_name) as f:
-        return _compute_chunk(f, block_info)
+        chunk = _compute_chunk(f, block_info)
+    # Settings on the worker can differ from those used to construct the graph.
+    if sparse_type is not None and not isinstance(chunk, cls := sparse_type()):
+        if TYPE_CHECKING:
+            assert not isinstance(chunk, np.ndarray)
+        return cls(chunk.get() if isinstance(chunk, compat.CupyCSMatrix) else chunk)
+    return chunk
 
 
 def _compute_chunk(
     f: h5py.File | CSRDataset | CSCDataset, block_info: BlockInfo
-) -> CSMatrix | CSArray | CupyCSMatrix | np.typing.NDArray:
+) -> SparseMatrixType | np.typing.NDArray:
     # See https://github.com/scverse/anndata/pull/2005 for why
     # should_cache_indptr is False.
     # The purpose of caching the indptr was when the dataset is reused
@@ -172,13 +182,26 @@ def read_sparse_as_dask(
     chunk_layout = (
         (chunks_minor, chunks_major) if is_csc else (chunks_major, chunks_minor)
     )
-    memory_format = sparse.csc_matrix if is_csc else sparse.csr_matrix
+    gpu = is_gpu()
+    sparse_type = partial(
+        _memory_format,
+        "csc" if is_csc else "csr",
+        gpu=gpu,
+        sparse_array=ad.settings.use_sparse_array_on_read,
+    )
+    meta_type = sparse_type()
+    # A CPU-only client can submit GPU chunks but cannot allocate CuPy metadata.
+    if gpu and (
+        not compat.is_cupy_importable() or not get_np_module().cuda.is_available()
+    ):
+        meta_type = sparse.csc_matrix if is_csc else sparse.csr_matrix
     make_chunk = partial(make_dask_chunk, path_or_sparse_dataset, elem_name)
     da_mtx = da.map_blocks(
         make_chunk,
         dtype=dtype,
         chunks=chunk_layout,
-        meta=memory_format((0, 0), dtype=dtype),
+        sparse_type=sparse_type,
+        meta=meta_type((0, 0), dtype=dtype),
     )
     return da_mtx
 

@@ -35,6 +35,7 @@ from ..compat import (
     CSMatrix,
     CupyArray,
     CupyCSCMatrix,
+    CupyCSMatrix,
     CupyCSRMatrix,
     _read_attr,
 )
@@ -51,7 +52,6 @@ if TYPE_CHECKING:
     from typing import Any, Literal
 
     from .._types import _ArrayStorageType, _GroupStorageType
-    from ..compat import CupyCSMatrix
     from ..typing import Index, Index1D
     from .index import NumpySubsetIdx
 
@@ -121,6 +121,17 @@ def slice_as_int(s: slice, l: int) -> int:
     return out[0]
 
 
+def _memory_format(
+    fmt: Literal["csr", "csc"], *, gpu: bool, sparse_array: bool
+) -> type[SparseMatrixType]:
+    """The in-memory type that sparse matrices of format `fmt` are read as."""
+    if gpu:
+        return CupyCSRMatrix if fmt == "csr" else CupyCSCMatrix
+    if sparse_array:
+        return ss.csr_array if fmt == "csr" else ss.csc_array
+    return ss.csr_matrix if fmt == "csr" else ss.csc_matrix
+
+
 @dataclass
 class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
     """\
@@ -138,11 +149,9 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
 
     @property
     def memory_format(self) -> type[SparseMatrixType]:
-        if is_gpu():
-            return CupyCSRMatrix if self.format == "csr" else CupyCSCMatrix
-        if settings.use_sparse_array_on_read:
-            return ss.csr_array if self.format == "csr" else ss.csc_array
-        return ss.csr_matrix if self.format == "csr" else ss.csc_matrix
+        return _memory_format(
+            self.format, gpu=is_gpu(), sparse_array=settings.use_sparse_array_on_read
+        )
 
     def _construct(
         self,
@@ -153,8 +162,16 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         dtype: np.dtype | None = None,
     ) -> SparseMatrixType:
         """Create an in-memory matrix of :attr:`memory_format` from buffers or a shape."""
-        # `memory_format` and the buffers’ backend both follow `is_gpu()`, which mypy can’t see
-        return self.memory_format(arg1, shape=shape, dtype=dtype)  # type: ignore[arg-type]
+        cls = self.memory_format
+        if (
+            len(arg1) == 3
+            and issubclass(cls, CupyCSMatrix)
+            and isinstance(arg1[0], np.ndarray)
+        ):
+            # HDF5 supplies NumPy buffers even when reading onto a GPU.
+            asarray = self.np_module.asarray
+            arg1 = asarray(arg1[0]), asarray(arg1[1]), asarray(arg1[2])
+        return cls(arg1, shape=shape, dtype=dtype)  # type: ignore[arg-type]
 
     @property
     def np_module(self) -> ModuleType:
@@ -269,7 +286,9 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         return CompressedVectors.from_buffers(data, indices, indptr)
 
     def get_compressed_vector(self, idx: int) -> CompressedVectors:
-        s = slice(*_read_dense(self.indptr, slice(idx, idx + 2)))
+        bounds = _read_dense(self.indptr, slice(idx, idx + 2))
+        # CuPy's tolist() transfers both offsets together.
+        s = slice(*bounds.tolist())  # type: ignore[union-attr]
         data = _read_dense(self.data, s)
         indices = _read_dense(self.indices, s)
         indptr = [0, len(data)]
@@ -299,10 +318,7 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
 
     @_get.register
     def _get_intXslice(self, major_index: int, minor_index: slice) -> SparseMatrixType:
-        return self._construct(
-            self.get_compressed_vector(major_index),
-            shape=self._gen_maj_min_tuple(1, self.minor_axis_size),
-        )[self._gen_maj_min_tuple(slice(None), minor_index)]
+        return self._minor_subset(self.get_compressed_vector(major_index), minor_index)
 
     @_get.register
     def _get_sliceXslice(
@@ -324,10 +340,7 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         compressed_vectors = self._get_contiguous_compressed_slice(
             slice(major_index.start, major_index.stop)
         )
-        return self._construct(
-            compressed_vectors,
-            shape=self._gen_maj_min_tuple(major_index_size, self.minor_axis_size),
-        )[self._gen_maj_min_tuple(slice(None), minor_index)]
+        return self._minor_subset(compressed_vectors, minor_index)
 
     @_get.register
     def _get_arrayXslice(
@@ -341,10 +354,18 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
             )
         if isinstance(major_index, np.ndarray) and major_index.dtype == bool:
             major_index = np.flatnonzero(major_index)
-        out_shape = self._gen_maj_min_tuple(len(major_index), self.minor_axis_size)
-        return self._construct(
-            self.get_compressed_vectors(major_index), shape=out_shape
-        )[self._gen_maj_min_tuple(slice(None), minor_index)]
+        return self._minor_subset(self.get_compressed_vectors(major_index), minor_index)
+
+    def _minor_subset(
+        self, vectors: CompressedVectors, minor_index: slice
+    ) -> SparseMatrixType:
+        size = self.minor_axis_size
+        shape = self._gen_maj_min_tuple(len(vectors.indptr) - 1, size)
+        mtx = self._construct(vectors, shape=shape)
+        # Indexing even a full minor axis copies the freshly read sparse buffers.
+        if minor_index.indices(size) == (0, size, 1):
+            return mtx
+        return mtx[self._gen_maj_min_tuple(slice(None), minor_index)]
 
     def subset_by_major_axis_mask(
         self: BackedSparseMatrix, mask: np.ndarray

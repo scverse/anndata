@@ -164,6 +164,17 @@ def test_backed_indexing(
     assert_equal(csr_mem[:, var_idx].X, dense_disk[:, var_idx].X)
 
 
+def test_read_single_vector_without_copy(ondisk_equivalent_adata, mocker):
+    from anndata._core.sparse_dataset import BackedSparseMatrix
+
+    mem, csr, csc, _ = ondisk_equivalent_adata
+    construct = mocker.spy(BackedSparseMatrix, "_construct")
+    assert csr.X[1:2, :] is construct.spy_return
+    assert csc.X[:, 1:2] is construct.spy_return
+    assert_equal(csr.X[1:2, ::2], mem.X[1:2, ::2])
+    assert_equal(csc.X[::2, 1:2], mem.X[::2, 1:2])
+
+
 def test_backed_ellipsis_indexing(
     ondisk_equivalent_adata: tuple[AnnData, AnnData, AnnData, AnnData],
     ellipsis_index: Index,
@@ -739,3 +750,47 @@ def test_append_overflow_check(group_fn, sparse_class, tmp_path):
 
     # Check for any modification
     assert_equal(backed, orig_mtx)
+
+
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+@pytest.mark.parametrize("sparse_array", [False, True])
+def test_read_elem_lazy_sparse_meta(diskfmt_store, fmt, *, sparse_array: bool):
+    mtx = sparse.random(10, 6, density=0.5, format=fmt, random_state=0)
+    g = open_store(diskfmt_store)
+    ad.io.write_elem(g, "X", mtx)
+    with ad.settings.override(use_sparse_array_on_read=sparse_array):
+        lazy = read_elem_lazy(g["X"], chunks=(3, -1) if fmt == "csr" else (-1, 3))
+    with ad.settings.override(use_sparse_array_on_read=not sparse_array):
+        assert isinstance(lazy, DaskArray)
+        expected = getattr(sparse, f"{fmt}_{'array' if sparse_array else 'matrix'}")
+        assert type(lazy._meta) is type(lazy.blocks[0, 0].compute()) is expected
+        assert_equal(lazy.compute(), mtx)
+        transposed = ad.AnnData(lazy).T.X
+        assert transposed.chunks == lazy.chunks[::-1]
+        assert_equal(transposed.compute(), mtx.T)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("client_gpu", [True, False])
+def test_read_elem_lazy_sparse_meta_gpu(
+    diskfmt_store, monkeypatch, *, client_gpu: bool
+):
+    import cupy as cp
+    import cupyx.scipy.sparse as cpx
+
+    mtx = sparse.random(10, 6, density=0.5, format="csr", random_state=0)
+    g = open_store(diskfmt_store)
+    ad.io.write_elem(g, "X", mtx)
+    with zarr.config.enable_gpu(), monkeypatch.context() as patch:
+        if not client_gpu:
+            patch.setattr(cp.cuda, "is_available", lambda: False)
+        lazy = read_elem_lazy(g["X"], chunks=(3, -1))
+        assert isinstance(lazy, DaskArray)
+        assert type(lazy._meta) is (cpx.csr_matrix if client_gpu else sparse.csr_matrix)
+        assert_equal(lazy.compute().get(), mtx)
+        transposed = ad.AnnData(lazy).T.X
+        assert transposed.chunks == lazy.chunks[::-1]
+        result = transposed.compute()
+        assert isinstance(result, cpx.spmatrix)
+        assert_equal(result.get(), mtx.T)
+    assert type(lazy.blocks[0, 0].compute()) is cpx.csr_matrix

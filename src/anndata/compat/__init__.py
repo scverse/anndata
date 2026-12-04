@@ -180,6 +180,14 @@ else:
 
 if TYPE_CHECKING or find_spec("dask"):
     from dask.array import Array as DaskArray
+
+    if Version(version("dask")) < Version("2025.3"):
+        from dask.array.dispatch import concatenate_lookup as _concat
+
+        # Older Dask only registered its sparse stacking function for matrices.
+        for _sparse_cls in (sps.csr_array, sps.csc_array):
+            if _concat.dispatch(_sparse_cls) is np.concatenate:
+                _concat.register(_sparse_cls, _concat.dispatch(sps.spmatrix))
 else:
     DaskArray = type("Array", (), dict(__module__="dask.array"))
 
@@ -538,7 +546,9 @@ def _safe_transpose(x: AlignedArray) -> InMemoryArray | XDataArray:
     """
     from ..typing import _is_in_memory
 
-    if isinstance(x, DaskArray) and sps.issparse(x._meta):
+    if isinstance(x, DaskArray) and isinstance(
+        x._meta, sps.sparray | sps.spmatrix | CupySparseMatrix
+    ):
         return _transpose_by_block(x)
     if _is_in_memory(x) or isinstance(x, XDataArray):
         return x.T
