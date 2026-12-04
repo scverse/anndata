@@ -9,10 +9,12 @@ import h5py
 import numpy as np
 import pandas as pd
 import zarr
-from scipy import sparse
+from zarr.registry import get_ndbuffer_class
 
 import anndata as ad
+from anndata import compat
 from anndata._core.file_backing import filename, get_elem_name
+from anndata._core.sparse_dataset import BackedSparseMatrix, get_np_module, is_gpu
 from anndata._core.xarray import DS_UNNAMED_INDEX_NAME, Dataset2D, requires_xarray
 from anndata._io.utils import DfChild, df_children, read_df_index
 from anndata.compat import DaskArray, XDataset, XVariable, pandas_as_str
@@ -63,6 +65,10 @@ def maybe_open_h5(
 
 
 _DEFAULT_STRIDE = 1000
+
+
+def _gpu_meta() -> bool:
+    return is_gpu() and compat.is_cupy_importable() and get_np_module().is_available()
 
 
 def compute_chunk_layout_for_axis_size(
@@ -172,7 +178,7 @@ def read_sparse_as_dask(
     chunk_layout = (
         (chunks_minor, chunks_major) if is_csc else (chunks_major, chunks_minor)
     )
-    memory_format = sparse.csc_matrix if is_csc else sparse.csr_matrix
+    memory_format = BackedSparseMatrix.memory_class(csr=not is_csc, gpu=_gpu_meta())
     make_chunk = partial(make_dask_chunk, path_or_sparse_dataset, elem_name)
     da_mtx = da.map_blocks(
         make_chunk,
@@ -256,6 +262,9 @@ def read_zarr_array(
         else:
             chunks = elem.chunks
 
+    if not is_gpu() or _gpu_meta():
+        meta = get_ndbuffer_class().empty((0,) * elem.ndim, elem.dtype)
+        return da.from_array(elem, chunks=chunks, meta=meta.as_ndarray_like())
     return da.from_zarr(elem, chunks=chunks)
 
 

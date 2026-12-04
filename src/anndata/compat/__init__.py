@@ -538,7 +538,8 @@ def _safe_transpose(x: AlignedArray) -> InMemoryArray | XDataArray:
     """
     from ..typing import _is_in_memory
 
-    if isinstance(x, DaskArray) and sps.issparse(x._meta):
+    sparse_types = sps.spmatrix | sps.sparray | CupySparseMatrix
+    if isinstance(x, DaskArray) and isinstance(x._meta, sparse_types):
         return _transpose_by_block(x)
     if _is_in_memory(x) or isinstance(x, XDataArray):
         return x.T
