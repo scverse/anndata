@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 import jsonschema
+import numpy as np
 import pandas as pd
 import pytest
 from referencing import Registry, Resource
@@ -54,17 +55,23 @@ PATHS: list[tuple[AdRef, AdRefSer]] = [
     (A.X[:, :], ["layers", None, None, None]),
     (A.X[:, "gene-3"], ["layers", None, None, "gene-3"]),
     (A.X["cell-5", :], ["layers", None, "cell-5", None]),
+    (A.X[:, 3], ["layers", None, None, 3]),
+    (A.X[4, :], ["layers", None, 4, None]),
+    (A.X[-1, :], ["layers", None, -1, None]),
     (A.obs["type"], ["obs", "type"]),
     (A.obs.index, ["obs", None]),
     (A.layers["a"][:, :], ["layers", "a", None, None]),
     (A.layers["a"][:, "gene-18"], ["layers", "a", None, "gene-18"]),
     (A.layers["a"]["cell-77", :], ["layers", "a", "cell-77", None]),
+    (A.layers["a"][:, 15], ["layers", "a", None, 15]),
     (A.obsm["umap"][0], ["obsm", "umap", 0]),
     (A.obsm["umap"][1], ["obsm", "umap", 1]),
     (A.varm["df"][:, 0], ["varm", "df", 0]),
     (A.varp["cons"][:, :], ["varp", "cons", None, None]),
     (A.varp["cons"]["gene-46", :], ["varp", "cons", "gene-46", None]),
     (A.varp["cons"][:, "gene-46"], ["varp", "cons", None, "gene-46"]),
+    (A.varp["cons"][46, :], ["varp", "cons", 46, None]),
+    (A.varp["cons"][:, 46], ["varp", "cons", None, 46]),
     (A.varm["df"].DF["a"], ["varm", "df", "DF", "a"]),
     (A.uns["df"].DF.index, ["uns", ["df"], "DF", None]),
     (A.uns["n"].AD.obs["x"], ["uns", ["n"], "AD", ["obs", "x"]]),
@@ -76,6 +83,7 @@ PATHS: list[tuple[AdRef, AdRefSer]] = [
         A.uns["n"].AD.uns["m"].AD.X[:, "g"],
         ["uns", ["n"], "AD", ["uns", ["m"], "AD", ["layers", None, None, "g"]]],
     ),
+    (A.uns["n"].AD.X[2, :], ["uns", ["n"], "AD", ["layers", None, 2, None]]),
 ]
 
 
@@ -264,6 +272,8 @@ def test_match(*, obj: object, expected: object) -> None:
         pytest.param(lambda a: a.X[:3, :], id="x-partslice"),
         pytest.param(lambda a: a.X[:, b""], id="x-nostr"),
         pytest.param(lambda a: a.X[["a"], ["b"]], id="x-twolists"),
+        pytest.param(lambda a: a.X[True, :], id="x-bool"),
+        pytest.param(lambda a: a.X[:, [True, False]], id="x-bool-list"),
         pytest.param(lambda a: a.layers[1], id="layers-nostr"),
         pytest.param(lambda a: a.layers["a"][:3, :], id="layer-partslice"),
         pytest.param(lambda a: a.layers["a"][:, b""], id="layer-nostr"),
@@ -275,9 +285,10 @@ def test_match(*, obj: object, expected: object) -> None:
         pytest.param(lambda a: a.obsm["a"][True], id="obsm-bool"),
         pytest.param(lambda a: a.obsm["a"][[True, False]], id="obsm-bool-list"),
         pytest.param(lambda a: a.varp[0], id="varps-nostr"),
-        pytest.param(lambda a: a.varp["x"][0, :], id="varp-nostr-inner"),
         pytest.param(lambda a: a.varp["x"]["a", "b"], id="varp-twostr"),
         pytest.param(lambda a: a.varp["x"][["a"], ["b"]], id="varp-twolists"),
+        pytest.param(lambda a: a.varp["x"][:, False], id="varp-bool"),
+        pytest.param(lambda a: a.varp["x"][:, :3], id="varp-partslice"),
     ],
 )
 def test_invalid(mk_path: Callable[[Any], AdRef]) -> None:
@@ -306,6 +317,12 @@ def test_invalid(mk_path: Callable[[Any], AdRef]) -> None:
             [A.layers["l"][:, "x"], A.layers["l"][:, "y"]],
             id="layer-var",
         ),
+        pytest.param(lambda l: A.X[l(1, 2), :], [A.X[1, :], A.X[2, :]], id="x-obs-int"),
+        pytest.param(
+            lambda l: A.layers["l"][:, l(3, 4)],
+            [A.layers["l"][:, 3], A.layers["l"][:, 4]],
+            id="layer-var-int",
+        ),
         pytest.param(
             lambda l: A.varm["p"][l(0, 1)],
             [A.varm["p"][:, 0], A.varm["p"][:, 1]],
@@ -326,6 +343,11 @@ def test_invalid(mk_path: Callable[[Any], AdRef]) -> None:
             [A.obsp["p"][:, "a"], A.obsp["p"][:, "b"]],
             id="obsp-1",
         ),
+        pytest.param(
+            lambda l: A.obsp["p"][:, l(5, 6)],
+            [A.obsp["p"][:, 5], A.obsp["p"][:, 6]],
+            id="obsp-int",
+        ),
     ],
 )
 @pytest.mark.parametrize(
@@ -333,8 +355,9 @@ def test_invalid(mk_path: Callable[[Any], AdRef]) -> None:
     [
         lambda *e: [*e],
         lambda *e: pd.Index([*e], dtype=type(e[0])),
+        lambda *e: [*np.array(e)],  # numpy scalars: `np.int64`, `np.str_`
     ],
-    ids=["list", "index"],
+    ids=["list", "index", "list-np"],
 )
 def test_special[C](
     mk_expr: Callable[[C], list[AdRef]], mk_list: C, expanded: list[AdRef]
@@ -370,6 +393,9 @@ def test_in(adata: AnnData, ref_or_acc: AdRef | MapAcc) -> None:
     [
         A.layers["a"]["gene-0", :],  # not an obs name
         A.layers["a"][:, "cell-3"],  # not a var name
+        A.X[100, :],  # out of range: 100 obs
+        A.X[-101, :],
+        A.layers["a"][:, 50],  # out of range: 50 vars
         A.layers["b"],
         A.obsm["umap"][:, 3],
         A.obsm["umap"][:, -3],
@@ -377,6 +403,8 @@ def test_in(adata: AnnData, ref_or_acc: AdRef | MapAcc) -> None:
         A.obsp,
         A.varp["cons"]["cell-1", :],  # not a var name
         A.varp["cons"][:, "cell-2"],  # not a var name either
+        A.varp["cons"][50, :],  # out of range: 50 vars
+        A.varp["cons"][:, -51],
         A.varp["b"],
     ],
     ids=str,
