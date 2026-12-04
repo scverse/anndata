@@ -90,7 +90,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     subprocess.run(["git", "switch", "-c", branch_name], check=True)
     subprocess.run(["git", "add", "docs/release-notes"], check=True)
     pr_title = f"docs: generate {args.version} release notes"
-    subprocess.run(["git", "commit", "-m", pr_title], check=True)
+    if subprocess.run(["git", "commit", "-m", pr_title], check=False).returncode:
+        # pre-commit hooks (e.g. panache) may have reformatted the notes: retry once
+        subprocess.run(["git", "add", "docs/release-notes"], check=True)
+        subprocess.run(["git", "commit", "-m", pr_title], check=True)
 
     # push
     if not args.dry_run:
