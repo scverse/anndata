@@ -288,6 +288,7 @@ def test_match(*, obj: object, expected: object) -> None:
         pytest.param(lambda a: a.varp["x"]["a", "b"], id="varp-twostr"),
         pytest.param(lambda a: a.varp["x"][["a"], ["b"]], id="varp-twolists"),
         pytest.param(lambda a: a.varp["x"][:, False], id="varp-bool"),
+        pytest.param(lambda a: a.varp["x"][:, :3], id="varp-partslice"),
     ],
 )
 def test_invalid(mk_path: Callable[[Any], AdRef]) -> None:

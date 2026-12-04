@@ -7,11 +7,15 @@ import sys
 from collections.abc import Hashable, Mapping
 from dataclasses import KW_ONLY, dataclass, field, replace
 from functools import cached_property
+from operator import index
+from types import UnionType
 from typing import (
     TYPE_CHECKING,
     ClassVar,
     Never,
     Protocol,
+    SupportsIndex,
+    get_args,
     overload,
     runtime_checkable,
 )
@@ -382,16 +386,16 @@ class LayerAcc[R: AdRef[Idx2D, AnnDataLike]](
             msg = f"Unsupported index {idx!r} is not a tuple. Did you mean `{self}[{idx!r}, :]`?"
             raise TypeError(msg)
         for dim_idx in idx:
-            if isinstance(dim_idx, str | int):
+            if isinstance(dim_idx, str | SupportsIndex):
                 continue
             if isinstance(dim_idx, slice) and dim_idx == slice(None):
                 continue
             msg = f"Unsupported dimension index {dim_idx!r} in index {idx!r} (not `:` or a string)"
             raise ValueError(msg)
         match idx:
-            case slice(), str() | int():
+            case slice(), str() | SupportsIndex() as j if not isinstance(j, bool):
                 return {"obs"}
-            case str() | int(), slice():
+            case str() | SupportsIndex() as i, slice() if not isinstance(i, bool):
                 return {"var"}
             case slice(), slice():
                 return {"obs", "var"}
@@ -423,9 +427,11 @@ class LayerAcc[R: AdRef[Idx2D, AnnDataLike]](
             return False
         if adata.X is None if self.k is None else self.k not in adata.layers:
             return False
-        for i, dim in zip(idx or (), ("obs", "var"), strict=False):
+        for axis, (i, dim) in enumerate(zip(idx or (), ("obs", "var"), strict=False)):
             if isinstance(i, str):  # at most one str
                 return i in getattr(adata, dim).index
+            elif isinstance(i, SupportsIndex):
+                return 0 <= i < adata.shape[axis] or -adata.shape[axis] <= i < 0
         return True  # idx is None or [:, :]
 
     @overload
@@ -701,18 +707,22 @@ class MultiAcc[R: AdRef[int, AnnDataLikeMetadataOnly]](
     @staticmethod
     def process_idx(i: object, /) -> int:
         # bool is an int subclass, but boolean indexing isn’t supported
-        if not isinstance(i := _drop_multi_slice(i), int) or isinstance(i, bool):
+        if not isinstance(i := _drop_multi_slice(i), SupportsIndex) or isinstance(
+            i, bool
+        ):
             msg = f"Unsupported index {i!r}"
             raise TypeError(msg)
-        return i
+        return index(i)
 
     @overload
-    def __getitem__(self, i: int | tuple[slice, int], /) -> R: ...
+    def __getitem__(self, i: SupportsIndex | tuple[slice, SupportsIndex], /) -> R: ...
     @overload
     def __getitem__(self, i: IdxMultiList, /) -> list[R]: ...
-    def __getitem__(self, i: int | tuple[slice, int] | IdxMultiList, /) -> R | list[R]:
+    def __getitem__(
+        self, i: SupportsIndex | tuple[slice, SupportsIndex] | IdxMultiList, /
+    ) -> R | list[R]:
         # TODO: add docstring once sphinx-autodoc-typehints can render `pd.Index[int]` in `IdxMultiList`
-        if _is_t_list(idx := _drop_multi_slice(i), int):
+        if _is_t_list(idx := _drop_multi_slice(i), SupportsIndex):  # type: ignore[type-abstract] # https://github.com/python/mypy/issues/4717
             return [self[j] for j in idx]
         return super().__getitem__(idx)
 
@@ -829,7 +839,12 @@ class GraphAcc[R: AdRef[Idx2D, AnnDataLikeMetadataOnly]](
     """Key this accessor refers to, e.g. `A.obsp['x'].k == 'x'`."""
 
     def process_idx(self, idx: Idx2D, /) -> Idx2D:
-        if not all(isinstance(i, str | int | slice) for i in idx):
+        if not all(
+            isinstance(i, str)
+            or (isinstance(i, int | np.integer) and not isinstance(i, bool))
+            or i == slice(None)
+            for i in idx
+        ):
             msg = f"Unsupported index {idx!r}"
             raise TypeError(msg)
         if sum(isinstance(i, slice) for i in idx) not in {1, 2}:
@@ -869,7 +884,13 @@ class GraphAcc[R: AdRef[Idx2D, AnnDataLikeMetadataOnly]](
         if idx is None:
             return True
         index: pd.Index = getattr(data, self.dim).index
-        return all(i in index for i in idx if isinstance(i, str))
+        return all(
+            i in index
+            if isinstance(i, str)
+            else 0 <= i < index.size or -index.size <= i < 0
+            for i in idx
+            if isinstance(i, str | SupportsIndex)
+        )
 
     @overload
     def get(self, data: AnnDataLikeMetadataOnly, /) -> AlignedArray: ...
@@ -887,11 +908,11 @@ class GraphAcc[R: AdRef[Idx2D, AnnDataLikeMetadataOnly]](
         match idx:
             case str() as i, slice() as j:
                 sub = full[np.array([index.get_loc(i)]), j]
-            case int() as i, slice() as j:
+            case SupportsIndex() as i, slice() as j:
                 sub = full[np.array([i]), j]
             case slice() as i, str() as j:
                 sub = full[i, np.array([index.get_loc(j)])]
-            case slice() as i, int() as j:
+            case slice() as i, SupportsIndex() as j:
                 sub = full[i, np.array([j])]
             case slice() as i, slice() as j:
                 sub = full[i, j]
@@ -1419,16 +1440,20 @@ A: AdAcc[AdRef] = AdAcc()
 r"""A global accessor to create :class:`AdRef`\ s."""
 
 
-_checks: dict[type[int | str], Callable[..., bool]] = {
+_checks: dict[type[SupportsIndex | str], Callable[..., bool]] = {
     str: pd.api.types.is_string_dtype,
-    int: pd.api.types.is_integer_dtype,
+    SupportsIndex: pd.api.types.is_integer_dtype,
 }
 
 
-def _is_t_list[T: (int, str)](
+def _is_t_list[T: (SupportsIndex, str)](
     idx: object, cls: type[T], /
-) -> TypeGuard[list[T] | pd.Index[T]]:
-    if isinstance(idx, pd.Index) and _checks[cls](idx.dtype):
+) -> TypeGuard[list[T] | pd.Index[T]]:  # type: ignore[type-var] # pandas wants int | np.dtype[np.generic], this is an error even when using np.integer instead of SupportsIndex
+    if isinstance(idx, pd.Index) and (
+        _checks[cls](idx.dtype)
+        if not isinstance(cls, UnionType)
+        else any(_checks[ccls](idx.dtype) for ccls in get_args(cls))
+    ):
         return True
     return isinstance(idx, list | pd.Index) and all(isinstance(j, cls) for j in idx)
 
@@ -1445,7 +1470,7 @@ def _drop_multi_slice(i: object, /) -> object:
 
 def _is_idx2d_list(idx: Idx2D | Idx2DList) -> TypeGuard[Idx2DList]:
     """Check if a 2D index contains a list in one of its dimensions."""
-    return any(_is_t_list(i, str) for i in idx)
+    return any(_is_t_list(i, str | SupportsIndex) for i in idx)  # type:ignore[arg-type] # same as https://github.com/python/mypy/issues/4717, mypy doesn't like type[X] where X is an ABC
 
 
 def _expand_idx2d_list(idx: Idx2DList) -> list[Idx2D]:
