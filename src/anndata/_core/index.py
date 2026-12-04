@@ -22,22 +22,17 @@ from ..compat import (
     IndexManager,
     XDataArray,
     has_xp_base,
+    known_dim,
 )
 from ..types import SupportsArrayApiBase
 from .xarray import Dataset2D
 
 if TYPE_CHECKING:
-    import sys
     from collections.abc import Callable
-    from typing import TypeAlias
-
-    if sys.version_info >= (3, 13):
-        from typing import TypeIs
-    else:
-        from typing_extensions import TypeIs
+    from typing import TypeIs
 
     from ..acc import Array
-    from ..typing import AlignedArray, Index, Index1D, _Index1DNorm
+    from ..typing import AlignedArray, Index1D, _Index, _Index1D, _Index1DNorm
     from .anndata import AnnData
     from .raw import Raw
 
@@ -59,7 +54,7 @@ DtypeKind = Literal["f", "i", "u", "b"]
 
 
 def _normalize_indices(
-    index: Index[IndexManager], names0: pd.Index, names1: pd.Index
+    index: _Index[IndexManager], names0: pd.Index, names1: pd.Index
 ) -> tuple[_Index1DNorm | int | np.integer, _Index1DNorm | int | np.integer]:
     # deal with tuples of length 1
     if isinstance(index, tuple) and len(index) == 1:
@@ -151,7 +146,7 @@ def _from_sparse(
 
 @_gen_anndata_index.register(Sequence)
 def _from_sequence(
-    indexer: Sequence,
+    indexer: Sequence[object],
     index: pd.Index,
 ) -> _Index1DNorm | int | np.integer:
     arr = np.array(indexer)
@@ -184,7 +179,7 @@ def _from_array(
         indexer = (
             np.asarray(indexer).reshape(-1)
             if isinstance(indexer, np.matrix)
-            else xp.reshape(indexer, (-1,))
+            else xp.reshape(indexer, (-1,))  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
         )
     # https://github.com/numpy/numpy/issues/27545
     is_numpy_string = indexer.dtype == np.dtypes.StringDType()
@@ -192,8 +187,8 @@ def _from_array(
     if not is_numpy_string or is_pandas_idx(indexer):
         # if it is a float array or something along those lines, convert it to integers
         if XArrayDtype.Float(indexer):
-            indexer_int = xp.astype(indexer, xp.int64)
-            if xp.any((indexer - indexer_int) != 0):
+            indexer_int = xp.astype(indexer, xp.int64)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+            if xp.any((indexer - indexer_int) != 0):  # type: ignore[operator]  # https://github.com/data-apis/array-api-compat/issues/485
                 msg = f"Indexer {indexer!r} has floating point values."
                 raise IndexError(msg)
             return indexer_int
@@ -223,7 +218,7 @@ def _from_array(
         )
     )
     positions = index.get_indexer(names)
-    if xp.any(positions < 0):
+    if xp.any(positions < 0):  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
         not_found = names[positions < 0]
         msg = (
             f"Values {list(not_found)}, from {list(names)}, "
@@ -234,7 +229,7 @@ def _from_array(
 
 
 def _normalize_index(
-    indexer: Index1D[IndexManager], index: pd.Index
+    indexer: _Index1D[IndexManager], index: pd.Index
 ) -> _Index1DNorm | int | np.integer:
 
     if isinstance(indexer, pd.Index | pd.Series) and (
@@ -271,7 +266,7 @@ def _fix_slice_bounds(
     return slice(start, stop, step)
 
 
-def unpack_index[M: IndexManager](index: Index[M]) -> tuple[Index1D[M], Index1D[M]]:
+def unpack_index[M: IndexManager](index: _Index[M]) -> tuple[_Index1D[M], _Index1D[M]]:
     if not isinstance(index, tuple):
         if index is Ellipsis:
             index = slice(None)
@@ -300,7 +295,7 @@ def unpack_index[M: IndexManager](index: Index[M]) -> tuple[Index1D[M], Index1D[
     raise IndexError(msg)
 
 
-Idx1D: TypeAlias = (  # noqa: UP040
+type Idx1D = (
     slice
     | NDArray[np.bool_]
     | NDArray[np.integer]
@@ -309,11 +304,11 @@ Idx1D: TypeAlias = (  # noqa: UP040
 )
 """`_Index1DNorm[IndexManager]`, spelled out so it resolves at runtime."""
 
-SubsetIdx: TypeAlias = tuple[Idx1D] | tuple[Idx1D, Idx1D]  # noqa: UP040
+type SubsetIdx = tuple[Idx1D] | tuple[Idx1D, Idx1D]
 """A one- or two-dimensional index as stored on a view."""
 
-NumpyIdx1D: TypeAlias = slice | NDArray[np.bool_] | NDArray[np.integer]  # noqa: UP040
-NumpySubsetIdx: TypeAlias = tuple[NumpyIdx1D] | tuple[NumpyIdx1D, NumpyIdx1D]  # noqa: UP040
+type NumpyIdx1D = slice | NDArray[np.bool_] | NDArray[np.integer]
+type NumpySubsetIdx = tuple[NumpyIdx1D] | tuple[NumpyIdx1D, NumpyIdx1D]
 """A :data:`SubsetIdx` whose array parts are numpy arrays."""
 
 
@@ -372,8 +367,8 @@ def array_api_ix(*args: SupportsArrayApiBase) -> tuple[SupportsArrayApiBase, ...
             msg = "Cross index must be 1 dimensional"
             raise ValueError(msg)
         if xp.isdtype(new.dtype, "bool"):
-            (new,) = xp.nonzero(new)
-        new = xp.reshape(new, (1,) * k + (new.size,) + (1,) * (n_dims - k - 1))
+            (new,) = xp.nonzero(new)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+        new = xp.reshape(new, (1,) * k + (-1,) + (1,) * (n_dims - k - 1))  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
         out.append(new)
     return tuple(out)
 
@@ -623,7 +618,7 @@ def _get_index_size(idx: _Index1DNorm, dim_size: int) -> int:
     elif isinstance(idx, int):
         return 1
     else:  # For other types, try to get length
-        return idx.shape[0]
+        return known_dim(idx.shape[0])
 
 
 def make_slice(idx, dimidx: int, n: int = 2) -> tuple[slice, ...]:

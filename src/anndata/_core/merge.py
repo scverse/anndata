@@ -11,7 +11,7 @@ from collections.abc import Mapping, MutableSet
 from functools import partial, reduce, singledispatch
 from itertools import repeat
 from operator import and_, or_, sub
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal, assert_never, cast
 
 import numpy as np
 import pandas as pd
@@ -26,10 +26,12 @@ from ..compat import (
     CSArray,
     CSMatrix,
     CupyArray,
+    CupyCSMatrix,
     CupyCSRMatrix,
     CupySparseMatrix,
     DaskArray,
     has_xp_base,
+    known_dim,
 )
 from ..utils import Default, asarray, axis_len, warn, warn_once
 from .anndata import AnnData
@@ -37,9 +39,15 @@ from .index import _subset, make_slice
 from .xarray import Dataset2D
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Generator, Iterable, Sequence
+    from collections.abc import (
+        Callable,
+        Collection,
+        Generator,
+        Hashable,
+        Iterable,
+        Sequence,
+    )
     from pathlib import Path
-    from typing import Any
 
     import zarr
     from numpy.typing import NDArray
@@ -92,11 +100,11 @@ class OrderedSet(MutableSet):
         return reduce(sub, vals, self)
 
 
-def union_keys(ds: Collection) -> OrderedSet:
+def union_keys(ds: Collection[Iterable[Hashable]]) -> OrderedSet:
     return reduce(or_, ds, OrderedSet())
 
 
-def intersect_keys(ds: Collection) -> OrderedSet:
+def intersect_keys(ds: Collection[Iterable[Hashable]]) -> OrderedSet:
     return reduce(and_, map(OrderedSet, ds))
 
 
@@ -570,7 +578,13 @@ class Reindexer:
             return el
         if isinstance(el, pd.DataFrame | Dataset2D):
             return self._apply_to_df_like(el, axis=axis, fill_value=fill_value)
-        elif isinstance(el, CSMatrix | CSArray | CupySparseMatrix):
+        # one branch per backend, so `_apply_to_sparse` is type checked once per backend
+        # (a union can’t solve a constrained TypeVar: https://github.com/python/mypy/issues/14721)
+        elif isinstance(el, CSMatrix):  # noqa: SIM114
+            return self._apply_to_sparse(el, axis=axis, fill_value=fill_value)
+        elif isinstance(el, CSArray):  # noqa: SIM114
+            return self._apply_to_sparse(el, axis=axis, fill_value=fill_value)
+        elif isinstance(el, CupyCSMatrix):
             return self._apply_to_sparse(el, axis=axis, fill_value=fill_value)
         elif isinstance(el, AwkArray):
             return self._apply_to_awkward(el, axis=axis, fill_value=fill_value)
@@ -622,7 +636,6 @@ class Reindexer:
                     self._apply_to_sparse,
                     axis=axis,
                     fill_value=fill_value,
-                    keep_format=True,
                 ),
                 el,
                 chunks=(el.chunks[0], len(self.new_idx))
@@ -659,7 +672,8 @@ class Reindexer:
             # Presumably faster since it won't allocate the full array
             shape = list(el.shape)
             shape[axis] = len(self.new_idx)
-            return cp.broadcast_to(cp.asarray(fill_value), tuple(shape))
+            # cupy rejects non-numeric fill values at runtime
+            return cp.broadcast_to(cp.asarray(fill_value), tuple(shape))  # type: ignore[arg-type]
 
         old_idx_tuple = make_slice(self.old_pos, axis, len(el.shape))
         new_idx_tuple = make_slice(self.new_pos, axis, len(el.shape))
@@ -667,7 +681,7 @@ class Reindexer:
         out_shape = list(el.shape)
         out_shape[axis] = len(self.new_idx)
 
-        out = cp.full(tuple(out_shape), fill_value)
+        out = cp.full(tuple(out_shape), fill_value)  # type: ignore[arg-type]  # see above
         out[new_idx_tuple] = el[old_idx_tuple]
 
         return out
@@ -686,107 +700,98 @@ class Reindexer:
 
         # Handling edge case to mimic pandas behavior
         if el.shape[axis] == 0:
-            shape = list(el.shape)
-            shape[axis] = indexer.shape[0]
+            shape = [known_dim(d) for d in el.shape]
+            shape[axis] = known_dim(indexer.shape[0])
             # convert fill_value to the same type as el - to keep everything in the same dtype
             # fv = xp.asarray(fill_value, dtype=getattr(el, "dtype", None))
-            fv = xp.asarray(fill_value)
+            # array API implementations reject non-numeric fill values at runtime
+            fv = xp.asarray(fill_value)  # type: ignore[arg-type]
             return xp.broadcast_to(fv, tuple(shape))
         # marking which positions are missing, so we could use fill_value
         missing_mask = indexer == -1
         safe_indexer = xp.where(missing_mask, 0, indexer)
-        taken = xp.take(el, safe_indexer, axis=axis)
+        taken = xp.take(el, safe_indexer, axis=axis)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
         # Expand mask so we can apply xp.where along the right axis
-        shape = [1] * taken.ndim
-        shape[axis] = missing_mask.shape[0]
-        mask = missing_mask.reshape(shape)
+        mask_shape = [1] * taken.ndim
+        mask_shape[axis] = -1
+        mask = xp.reshape(missing_mask, tuple(mask_shape))
         if not xp.any(missing_mask):
             return taken
-        fv = xp.asarray(fill_value)
+        fv = xp.asarray(fill_value)  # type: ignore[arg-type]  # see above
         return xp.where(mask, fv, taken)
 
-    def _apply_to_sparse(  # noqa: PLR0912
+    def _apply_to_sparse[M: (CSMatrix, CSArray, CupyCSMatrix)](  # noqa: PLR0912
         self,
-        el: CSMatrix | CSArray,
+        el: M,
         *,
         axis: Literal[0, 1],
         fill_value: Scalar | None = None,
-        keep_format: bool = True,
-    ) -> CSMatrix | CSArray:
-        if isinstance(el, CupySparseMatrix):
-            from cupyx.scipy import sparse
+    ) -> CSMatrix | CSArray | CupyCSMatrix:
+        if isinstance(el, CupyCSMatrix):
+            import cupy as cp
+            import cupyx.scipy.sparse as cpsparse
+
+            csr_cls, coo_cls = cpsparse.csr_matrix, cpsparse.coo_matrix
+        elif isinstance(el, CSArray):
+            csr_cls, coo_cls = sparse.csr_array, sparse.coo_array
+        elif isinstance(el, CSMatrix):
+            csr_cls, coo_cls = sparse.csr_matrix, sparse.coo_matrix
         else:
-            from scipy import sparse
-
-        import array_api_compat
-
-        xp = array_api_compat.array_namespace(el.data)
+            assert_never(el)
 
         if fill_value is None:
             fill_value = default_fill_value([el])
+        if not isinstance(
+            fill_value, bool | int | float | complex | np.bool | np.number
+        ):
+            msg = f"Sparse arrays can only be filled with numbers, not {fill_value!r}."
+            raise TypeError(msg)
         if fill_value != 0:
             to_fill = self.new_idx.get_indexer(self.new_idx.difference(self.old_idx))
         else:
-            to_fill = xp.asarray([])
+            to_fill = np.array([], dtype=np.intp)
 
         # Fixing outer indexing for missing values
         if el.shape[axis] == 0:
-            shape_list = list(el.shape)
-            shape_list[axis] = len(self.new_idx)
-            shape = tuple(shape_list)
+            shape = (
+                (len(self.new_idx), el.shape[1])
+                if axis == 0
+                else (el.shape[0], len(self.new_idx))
+            )
             if fill_value == 0:
-                if isinstance(el, CSArray):
-                    memory_class = sparse.csr_array
-                else:
-                    memory_class = sparse.csr_matrix
-                return memory_class(shape)
+                return csr_cls(shape)
+            elif isinstance(el, CupyCSMatrix):
+                return type(el)(cp.broadcast_to(cp.asarray(fill_value), shape))
             else:
-                return type(el)(xp.broadcast_to(xp.asarray(fill_value), shape))
+                return type(el)(np.broadcast_to(np.asarray(fill_value), shape))
 
-        fill_idxer: tuple[Any, Any] | None = None
-
-        if len(to_fill) > 0 or isinstance(el, CupySparseMatrix):
-            idxmtx_dtype = xp.result_type(el.dtype, xp.asarray(fill_value).dtype)
+        if len(to_fill) > 0 or isinstance(el, CupyCSMatrix):
+            idxmtx_dtype = np.result_type(el.dtype, np.asarray(fill_value).dtype)
         else:
-            idxmtx_dtype = bool
-        if isinstance(el, CSArray):
-            memory_class = sparse.coo_array
+            idxmtx_dtype = np.dtype(bool)
+        # `old_new` maps old to new positions along `axis`
+        # TODO: dedupe once https://github.com/python/mypy/issues/22302 is fixed
+        if isinstance(el, CupyCSMatrix):
+            ones = cp.ones(len(self.new_pos), dtype=idxmtx_dtype)
+            old_new = (cp.asarray(self.old_pos), cp.asarray(self.new_pos))
         else:
-            memory_class = sparse.coo_matrix
-        if axis == 1:
-            idxmtx = memory_class(
-                (
-                    xp.ones(len(self.new_pos), dtype=idxmtx_dtype),
-                    (xp.asarray(self.old_pos), xp.asarray(self.new_pos)),
-                ),
-                shape=(len(self.old_idx), len(self.new_idx)),
-                dtype=idxmtx_dtype,
-            )
-            out = el @ idxmtx
+            ones = np.ones(len(self.new_pos), dtype=idxmtx_dtype)
+            old_new = (np.asarray(self.old_pos), np.asarray(self.new_pos))
+        shape_old_new = (len(self.old_idx), len(self.new_idx))
+        idxmtx = coo_cls(
+            (ones, old_new if axis == 1 else old_new[::-1]),
+            shape=shape_old_new if axis == 1 else shape_old_new[::-1],
+            dtype=idxmtx_dtype,
+        )
+        product = el @ idxmtx if axis == 1 else idxmtx @ el
 
-            if len(to_fill) > 0:
-                out = out.tocsc()
-                fill_idxer = (slice(None), to_fill)
-        elif axis == 0:
-            idxmtx = memory_class(
-                (
-                    xp.ones(len(self.new_pos), dtype=idxmtx_dtype),
-                    (xp.asarray(self.new_pos), xp.asarray(self.old_pos)),
-                ),
-                shape=(len(self.new_idx), len(self.old_idx)),
-                dtype=idxmtx_dtype,
-            )
-            out = idxmtx @ el
-
-            if len(to_fill) > 0:
-                out = out.tocsr()
-                fill_idxer = (to_fill, slice(None))
-
-        if fill_idxer is not None:
-            out[fill_idxer] = fill_value
-        if keep_format:
-            out = out.tocsr() if el.format == "csr" else out.tocsc()
-        return out
+        if len(to_fill) > 0:
+            # CSC/CSR can efficiently set whole columns/rows
+            filled = product.tocsc() if axis == 1 else product.tocsr()
+            fill_idx = (slice(None), to_fill) if axis == 1 else (to_fill, slice(None))
+            filled[fill_idx] = fill_value
+            return filled.tocsr() if el.format == "csr" else filled.tocsc()
+        return product.tocsr() if el.format == "csr" else product.tocsc()
 
     def _apply_to_awkward(
         self, el: AwkArray, *, axis: Literal[0, 1], fill_value: Scalar | None = None
@@ -920,8 +925,8 @@ def concat_arrays(  # noqa: PLR0911, PLR0912
         ):
             msg = "Cannot concatenate a cupy array with other array types."
             raise NotImplementedError(msg)
-        sparse_stack = (cpsparse.vstack, cpsparse.hstack)[axis]
-        return sparse_stack(
+        cp_sparse_stack = (cpsparse.vstack, cpsparse.hstack)[axis]
+        return cp_sparse_stack(
             [
                 f(as_cp_sparse(a), axis=1 - axis, fill_value=fill_value)
                 for f, a in zip(reindexers, arrays, strict=True)
@@ -1344,7 +1349,7 @@ def make_dask_col_from_extension_dtype(
 
 def make_xarray_extension_dtypes_dask(
     annotations: Iterable[Dataset2D], *, use_only_object_dtype: bool = False
-) -> Generator[Dataset2D, None, None]:
+) -> Generator[Dataset2D]:
     """
     Creates a generator of Dataset2D objects with dask arrays in place of :class:`pandas.api.extensions.ExtensionArray` dtype columns.
 
@@ -1492,7 +1497,7 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
     merge: StrategiesLiteral | Callable | None = None,
     uns_merge: StrategiesLiteral | Callable | None = None,
     label: str | None = None,
-    keys: Collection | None = None,
+    keys: Collection[Hashable] | None = None,
     index_unique: str | None = None,
     fill_value: Scalar | None = None,
     pairwise: bool = False,

@@ -15,7 +15,7 @@ from anndata.tests.helpers import assert_equal
 
 
 @pytest.mark.gpu
-def test_gpu():
+def test_gpu() -> None:
     """
     For testing that the gpu mark works
     """
@@ -46,6 +46,14 @@ def test_raw_gpu():
     )
     araw = Raw(adata)
     assert isinstance(araw.X, sparse.csr_matrix)
+
+
+@pytest.mark.gpu
+def test_fail_on_non_csr_csc_matrix_gpu():
+    from cupyx.scipy import sparse as cupy_sparse
+
+    with pytest.raises(ValueError, match=r"Only CSR and CSC matrices"):
+        AnnData(X=cupy_sparse.eye(100, format="coo"))
 
 
 @pytest.mark.gpu

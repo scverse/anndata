@@ -21,17 +21,15 @@ from anndata.types import SupportsArrayApi, SupportsArrayApiBase
 from .._warnings import warn
 
 if TYPE_CHECKING:
-    import sys
     from collections.abc import Mapping
     from contextlib import AbstractContextManager
-    from typing import Any, Self, TypeAlias, TypeGuard
-
-    if sys.version_info >= (3, 13):
-        from typing import TypeIs
-    else:
-        from typing_extensions import TypeIs
+    from typing import Any, Self, TypeAlias, TypeGuard, TypeIs
 
     import zarr
+    from numpy.typing import NDArray
+
+    from .._core.anndata import AnnData
+    from ..typing import AlignedArray, InMemoryArray
 
     type SparseArray[ST: np.number | np.bool] = (
         sps.bsr_array[ST]
@@ -58,6 +56,7 @@ if TYPE_CHECKING:
 #############################
 
 
+# runtime unions: used with `isinstance` and `singledispatch`, so no `type` statement
 CSMatrix: TypeAlias = sps.csr_matrix | sps.csc_matrix  # noqa: UP040
 CSArray: TypeAlias = sps.csr_array | sps.csc_array  # noqa: UP040
 
@@ -122,13 +121,13 @@ class IndexManager:
             if existing_xp is xp:
                 return existing
             try:
-                return xp.from_dlpack(existing)
+                return xp.from_dlpack(existing)  # type: ignore[return-value]  # https://github.com/data-apis/array-api-compat/issues/485
             except BufferError:
                 # Some old Array API implementations don’t support DLPack 1.0 (e.g. DLPACK_FLAG_BITMASK_READ_ONLY)
                 # E.g. https://github.com/jax-ml/jax/issues/40789
                 # See “Notes” at the end of https://data-apis.org/array-api/latest/API_specification/generated/array_api.array.__dlpack__.html
-                return xp.asarray(existing)
-        self.add_array(xp.from_dlpack(src_arr, copy=True))
+                return xp.asarray(existing)  # type: ignore[arg-type, return-value]  # https://github.com/data-apis/array-api-compat/issues/485
+        self.add_array(xp.from_dlpack(src_arr, copy=True))  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
         return self._manager[device]
 
 
@@ -214,6 +213,7 @@ def is_cupy_importable() -> bool:
 
 if is_cupy_importable() or TYPE_CHECKING:
     from cupy import ndarray as CupyArray
+    from cupyx.scipy.sparse import coo_matrix as CupyCOOMatrix
     from cupyx.scipy.sparse import csc_matrix as CupyCSCMatrix
     from cupyx.scipy.sparse import csr_matrix as CupyCSRMatrix
     from cupyx.scipy.sparse import spmatrix as CupySparseMatrix
@@ -227,11 +227,13 @@ if is_cupy_importable() or TYPE_CHECKING:
         da.register_chunk_type(CupyCSCMatrix)
 else:
     CupyArray = type("ndarray", (), dict(__module__="cupy"))
-    CupySparseMatrix = type("spmatrix", (), dict(__module__="cupyx.scipy.sparse"))
-    CupyCSRMatrix = type("csr_matrix", (), dict(__module__="cupyx.scipy.sparse"))
+    CupyCOOMatrix = type("coo_matrix", (), dict(__module__="cupyx.scipy.sparse"))
     CupyCSCMatrix = type("csc_matrix", (), dict(__module__="cupyx.scipy.sparse"))
+    CupyCSRMatrix = type("csr_matrix", (), dict(__module__="cupyx.scipy.sparse"))
+    CupySparseMatrix = type("spmatrix", (), dict(__module__="cupyx.scipy.sparse"))
 
 
+# no `type` keyword so `isinstance` checking works
 CupyCSMatrix: TypeAlias = CupyCSCMatrix | CupyCSRMatrix  # noqa: UP040
 
 old_positionals = partial(legacy_api, category=FutureWarning)
@@ -367,7 +369,7 @@ def _dtype_fields(
     return fields
 
 
-def _from_fixed_length_strings(value):
+def _from_fixed_length_strings(value: NDArray[np.void]) -> NDArray[np.void]:
     """\
     Convert from fixed length strings to unicode.
 
@@ -461,6 +463,59 @@ def _require_group_write_dataframe(
     return f.require_group(name)
 
 
+#############################
+# Dealing with uns
+#############################
+
+
+def _clean_uns(adata: AnnData) -> None:
+    """
+    Compat function for when categorical keys were stored in uns.
+    This used to be buggy because when storing categorical columns in obs and var with
+    the same column name, only one `<colname>_categories` is retained.
+
+    Still needed for scanpy<1.13.1’s pre-0.7 `pbmc3k_processed` dataset.
+    """
+    k_to_delete = set()
+    for cats_name, cats in adata.uns.items():
+        if not cats_name.endswith("_categories"):
+            continue
+        name = cats_name.replace("_categories", "")
+        # fix categories with a single category
+        if isinstance(cats, str | int):
+            cats = [cats]
+        for ann in [adata.obs, adata.var]:
+            if name not in ann:
+                continue
+            codes = ann[name].to_numpy()
+            # hack to maybe find the axis the categories were for
+            if not np.all(codes < len(cats)):
+                continue
+            ann[name] = pd.Categorical.from_codes(codes, cats)
+            k_to_delete.add(cats_name)
+    for cats_name in k_to_delete:
+        del adata.uns[cats_name]
+
+
+def _move_adj_mtx(d: dict[str, Any]) -> None:  # any: old compat API
+    """Read-time fix for moving adjacency matrices from uns to obsp."""
+    n = d.get("uns", {}).get("neighbors", {})
+    obsp = d.setdefault("obsp", {})
+
+    for k in ("distances", "connectivities"):
+        if (
+            (k in n)
+            and isinstance(n[k], sps.spmatrix | np.ndarray)
+            and len(n[k].shape) == 2
+        ):
+            msg = (
+                f"Moving element from .uns['neighbors'][{k!r}] to .obsp[{k!r}].\n\n"
+                "This is where adjacency matrices should go now."
+            )
+            warn(msg, FutureWarning)
+            obsp[k] = n.pop(k)
+
+
 def _transpose_by_block(dask_array: DaskArray) -> DaskArray:
     import dask.array as da
 
@@ -476,16 +531,19 @@ def _transpose_by_block(dask_array: DaskArray) -> DaskArray:
     return da.block(block_layout.T.tolist())
 
 
-def _safe_transpose(x):
+def _safe_transpose(x: AlignedArray) -> InMemoryArray | XDataArray:
     """Safely transpose x
 
     This is a workaround for: https://github.com/scipy/scipy/issues/19161
     """
+    from ..typing import _is_in_memory
 
     if isinstance(x, DaskArray) and sps.issparse(x._meta):
         return _transpose_by_block(x)
-    else:
+    if _is_in_memory(x) or isinstance(x, XDataArray):
         return x.T
+    msg = f"Cannot transpose {type(x).__name__}, load it into memory first."
+    raise TypeError(msg)
 
 
 def has_xp_base(x: object) -> TypeGuard[SupportsArrayApiBase]:
@@ -494,6 +552,14 @@ def has_xp_base(x: object) -> TypeGuard[SupportsArrayApiBase]:
 
 def has_xp(x: object) -> TypeGuard[SupportsArrayApi]:
     return isinstance(x, SupportsArrayApi)
+
+
+def known_dim(n: int | None) -> int:
+    """Narrow an array API dimension size, which is `None` if unknown (e.g. for lazy arrays)."""
+    if n is None:
+        msg = "Array has a dimension of unknown size, compute it first."
+        raise ValueError(msg)
+    return n
 
 
 def is_scipy_sparse(obj: object) -> TypeIs[SparseArray[Any] | SparseMatrix[Any]]:

@@ -31,10 +31,12 @@ from .._core.merge import (
 )
 from .._core.sparse_dataset import BaseCompressedSparseDataset, sparse_dataset
 from .._io.specs import read_elem, write_elem
+from .._io.utils import IndexedLayout, mapping_items, read_df_index
+from .._write_compat import WriteCompat, WriteFeatures
 from . import read_dispatched, read_elem_lazy
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Generator, Iterator, Sequence
+    from collections.abc import Callable, Collection, Generator, Sequence
     from typing import Literal
 
     from pandas.api.typing.aliases import Scalar
@@ -43,6 +45,7 @@ if TYPE_CHECKING:
     from .._core.merge import Reindexer, StrategiesLiteral
     from .._types import Join_T, StorageType
     from ..compat import CSMatrix
+    from ..types import WriteCompatStr
 
     type AnyReindexer = Reindexer | IdentityReindexer
 
@@ -61,7 +64,7 @@ EAGER_TYPES = {"dataframe", "awkward-array"}
 # Wrapper to reindexer that stores if there is a change
 # and won't do anything if there is
 class IdentityReindexer:
-    def __init__(self):
+    def __init__(self) -> None:
         self.no_change = True
 
     def __call__(self, x, *args, **kwargs):
@@ -187,23 +190,29 @@ def read_as_backed(group: StorageType):
         elif iospec.encoding_type == "array":
             return elem
         elif iospec.encoding_type == "dict":
-            return {k: read_as_backed(v) for k, v in dict(elem).items()}
+            return {k: read_as_backed(v) for k, v in mapping_items(elem)}
         else:
             return func(elem)
 
     return read_dispatched(group, callback=callback)
 
 
+def _keep_indexed(
+    groups: Collection[zarr.Group | h5py.Group], compat: WriteFeatures | None
+) -> WriteFeatures:
+    """Use `compat`, or if `None`, store keys/column names in an array if any input did, as they might need it."""
+    if compat is not None:
+        return compat
+    default = WriteCompat.DEFAULT.features
+    if any(IndexedLayout.of(g) is not None for g in groups):
+        return default | WriteFeatures.INDEXED_KEYS
+    return default & ~WriteFeatures.INDEXED_KEYS
+
+
 def _df_index(group: zarr.Group | h5py.Group, key: str) -> pd.Index:
-    df = _subgroup(group, key)
-    if not isinstance(index_key := df.attrs["_index"], str):
-        msg = f"Expected `_index` of {key!r} to be a string, got {index_key!r}."
-        raise TypeError(msg)
-    index = read_elem(df[index_key])
-    if not isinstance(index, np.ndarray | pd.api.extensions.ExtensionArray):
-        msg = f"Expected index of {key!r} to be an array, got {type(index)}."
-        raise TypeError(msg)
-    return pd.Index(index)
+    index = read_df_index(_subgroup(group, key))
+    # AnnData turns these into strings
+    return index.astype(str) if isinstance(index, pd.RangeIndex) else index
 
 
 ###################
@@ -271,13 +280,9 @@ def write_concat_sparse(  # noqa: PLR0917
     fill_value
         The fill value to use for missing elements. Defaults to None.
     """
-    elems: Iterator[BaseCompressedSparseDataset | CSMatrix]
-    if all(ri.no_change for ri in reindexers):
-        elems = iter(datasets)
-    else:
-        elems = _gen_slice_to_append(
-            datasets, reindexers, max_loaded_elems, axis, fill_value
-        )
+    elems = _gen_slice_to_append(
+        datasets, reindexers, max_loaded_elems, axis, fill_value
+    )
     number_non_zero = sum(d.group["indices"].shape[0] for d in datasets)
     init_elem = next(elems)
     indptr_dtype = "int64" if number_non_zero >= np.iinfo(np.int32).max else "int32"
@@ -304,26 +309,32 @@ def _write_concat_mappings(  # noqa: PLR0913, PLR0917
     index: pd.Index | None = None,
     reindexers: Sequence[AnyReindexer] | None = None,
     fill_value: Scalar | None = None,
+    *,
+    compat: WriteFeatures,
 ):
     """
     Write a list of mappings to a zarr/h5 group.
     """
+    layout = IndexedLayout.DICT if WriteFeatures.INDEXED_KEYS in compat else None
     mapping_group = output_group.create_group(output_path)
     mapping_group.attrs.update({
         "encoding-type": "dict",
-        "encoding-version": "0.1.0",
+        "encoding-version": layout.encoding_version if layout else "0.1.0",
     })
-    for k in keys:
+    if layout:
+        layout.write_names(mapping_group, list(keys))
+    for i, k in enumerate(keys):
         elems = [m[k] for m in mappings]
         _write_concat_sequence(
             elems,
             output_group=mapping_group,
-            output_path=k,
+            output_path=layout.child_key(i) if layout else k,
             axis=axis,
             index=index,
             reindexers=reindexers,
             fill_value=fill_value,
             max_loaded_elems=max_loaded_elems,
+            compat=compat,
         )
 
 
@@ -388,6 +399,8 @@ def _write_concat_sequence(  # noqa: PLR0913, PLR0917
     reindexers: Sequence[AnyReindexer] | None = None,
     fill_value: Scalar | None = None,
     join: Join_T = "inner",
+    *,
+    compat: WriteFeatures,
 ):
     """
     array, dataframe, csc_matrix, csc_matrix
@@ -410,7 +423,7 @@ def _write_concat_sequence(  # noqa: PLR0913, PLR0917
             index=index,
             fill_value=fill_value,
         )
-        write_elem(output_group, output_path, df)
+        write_elem(output_group, output_path, df, compat=compat)
     elif all(
         isinstance(a, BaseCompressedSparseDataset | h5py.Dataset | zarr.Array)
         for a in non_dfs
@@ -436,15 +449,20 @@ def _write_alt_mapping(
     alt_axis_name: Literal["obs", "var"],
     merge: Callable,
     reindexers: Sequence[AnyReindexer],
+    *,
+    compat: WriteFeatures | None,
 ):
+    subgroups = [_subgroup(g, f"{alt_axis_name}m") for g in groups]
     alt_mapping = merge([
-        {
-            k: r(read_elem(v), axis=0)
-            for k, v in dict(_subgroup(g, f"{alt_axis_name}m")).items()
-        }
-        for r, g in zip(reindexers, groups, strict=True)
+        {k: r(read_elem(v), axis=0) for k, v in mapping_items(sg)}
+        for r, sg in zip(reindexers, subgroups, strict=True)
     ])
-    write_elem(output_group, f"{alt_axis_name}m", alt_mapping)
+    write_elem(
+        output_group,
+        f"{alt_axis_name}m",
+        alt_mapping,
+        compat=_keep_indexed(subgroups, compat),
+    )
 
 
 def _write_alt_annot(
@@ -453,12 +471,19 @@ def _write_alt_annot(
     alt_axis_name: Literal["obs", "var"],
     alt_indices: pd.Index,
     merge: Callable,
+    *,
+    compat: WriteFeatures | None,
 ):
     # Annotation for other axis
     alt_annot = merge_dataframes(
         [_read_df(g, alt_axis_name) for g in groups], alt_indices, merge
     )
-    write_elem(output_group, alt_axis_name, alt_annot)
+    write_elem(
+        output_group,
+        alt_axis_name,
+        alt_annot,
+        compat=_keep_indexed([_subgroup(g, alt_axis_name) for g in groups], compat),
+    )
 
 
 def _write_axis_annot(  # noqa: PLR0917
@@ -466,17 +491,25 @@ def _write_axis_annot(  # noqa: PLR0917
     output_group: zarr.Group | h5py.Group,
     axis_name: Literal["obs", "var"],
     concat_indices: pd.Index,
-    label: str | None,
-    label_col: pd.Categorical[str],
+    label: tuple[str, pd.Categorical[str]] | None,
     join: Join_T,
+    *,
+    compat: WriteFeatures | None,
 ):
+    """Write the concatenated axis annotation, with a `(name, values)` `label` column if given."""
     # `unify_dtypes` only returns the lazy `Dataset2D` variant if it’s passed one
     dfs = unify_dtypes(_read_df(g, axis_name) for g in groups)
     concat_annot = pd.concat(dfs, join=join, ignore_index=True)
     concat_annot.index = concat_indices
     if label is not None:
-        concat_annot[label] = label_col
-    write_elem(output_group, axis_name, concat_annot)
+        label_name, label_col = label
+        concat_annot[label_name] = label_col
+    write_elem(
+        output_group,
+        axis_name,
+        concat_annot,
+        compat=_keep_indexed([_subgroup(g, axis_name) for g in groups], compat),
+    )
 
 
 def _write_alt_pairwise(
@@ -485,15 +518,20 @@ def _write_alt_pairwise(
     alt_axis_name: Literal["obs", "var"],
     merge: Callable,
     reindexers: Sequence[AnyReindexer],
+    *,
+    compat: WriteFeatures | None,
 ):
+    subgroups = [_subgroup(g, f"{alt_axis_name}p") for g in groups]
     alt_pairwise = merge([
-        {
-            k: r(r(read_elem_lazy(v), axis=0), axis=1)
-            for k, v in dict(_subgroup(g, f"{alt_axis_name}p")).items()
-        }
-        for r, g in zip(reindexers, groups, strict=True)
+        {k: r(r(read_elem_lazy(v), axis=0), axis=1) for k, v in mapping_items(sg)}
+        for r, sg in zip(reindexers, subgroups, strict=True)
     ])
-    write_elem(output_group, f"{alt_axis_name}p", alt_pairwise)
+    write_elem(
+        output_group,
+        f"{alt_axis_name}p",
+        alt_pairwise,
+        compat=_keep_indexed(subgroups, compat),
+    )
 
 
 def concat_on_disk(  # noqa: PLR0913
@@ -512,6 +550,7 @@ def concat_on_disk(  # noqa: PLR0913
     index_unique: str | None = None,
     fill_value: Scalar | None = None,
     pairwise: bool = False,
+    compat: WriteCompat | WriteCompatStr | WriteFeatures | None = None,
 ) -> None:
     """\
     Concatenates multiple AnnData objects along a specified axis using their
@@ -580,6 +619,10 @@ def concat_on_disk(  # noqa: PLR0913
         Whether pairwise elements along the concatenated dimension should be included.
         This is False by default, since the resulting arrays are often not meaningful, and raises :exc:`NotImplementedError` when True.
         If you are interested in this feature, please open an issue.
+    compat
+        Which anndata version’s write behavior to target, see :class:`~anndata.WriteCompat`.
+        By default, :attr:`~anndata.WriteCompat.DEFAULT` is used,
+        with :attr:`~anndata.WriteFeatures.INDEXED_KEYS` if any input uses indexed keys.
 
     Notes
     -----
@@ -693,6 +736,7 @@ def concat_on_disk(  # noqa: PLR0913
             index_unique=index_unique,
             fill_value=fill_value,
             merge=merge,
+            compat=None if compat is None else WriteFeatures(compat),
         )
 
 
@@ -710,6 +754,7 @@ def _concat_on_disk_inner(  # noqa: PLR0913
     index_unique: str | None,
     fill_value: Scalar | None,
     merge: Callable[[Collection[Mapping]], Mapping],
+    compat: WriteFeatures | None,
 ) -> None:
     """Internal helper to minimize the amount of indented code within the context manager"""
     use_reindexing = False
@@ -760,17 +805,29 @@ def _concat_on_disk_inner(  # noqa: PLR0913
 
     # Write {axis_name}
     _write_axis_annot(
-        groups, output_group, axis_name, concat_indices, label, label_col, join
+        groups,
+        output_group,
+        axis_name,
+        concat_indices,
+        None if label is None else (label, label_col),
+        join,
+        compat=compat,
     )
 
     # Write {alt_axis_name}
-    _write_alt_annot(groups, output_group, alt_axis_name, alt_index, merge)
+    _write_alt_annot(
+        groups, output_group, alt_axis_name, alt_index, merge, compat=compat
+    )
 
     # Write {alt_axis_name}m
-    _write_alt_mapping(groups, output_group, alt_axis_name, merge, reindexers)
+    _write_alt_mapping(
+        groups, output_group, alt_axis_name, merge, reindexers, compat=compat
+    )
 
     # Write {alt_axis_name}p
-    _write_alt_pairwise(groups, output_group, alt_axis_name, merge, reindexers)
+    _write_alt_pairwise(
+        groups, output_group, alt_axis_name, merge, reindexers, compat=compat
+    )
 
     # Write X
 
@@ -808,4 +865,5 @@ def _concat_on_disk_inner(  # noqa: PLR0913
             index=m_index,
             reindexers=m_reindexers,
             fill_value=fill_value,
+            compat=_keep_indexed([_subgroup(g, m) for g in groups], compat),
         )

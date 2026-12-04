@@ -19,7 +19,10 @@ from ..compat import old_positionals, pandas_as_str
 from .utils import is_float
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable, Iterator, Mapping, MutableMapping
+    from collections.abc import Generator, Iterable, Iterator
+    from typing import NoReturn
+
+    from numpy.typing import DTypeLike
 
 
 @old_positionals("first_column_names", "dtype")
@@ -54,7 +57,7 @@ def read_csv(
 
 
 def read_excel(
-    filename: PathLike[str] | str, sheet: str | int, dtype: str = "float32"
+    filename: PathLike[str] | str, sheet: str | int, dtype: DTypeLike = "float32"
 ) -> AnnData:
     """\
     Read `.xlsx` (Excel) file.
@@ -68,12 +71,14 @@ def read_excel(
         File name to read from.
     sheet
         Name of sheet in Excel file.
+    dtype
+        Numpy data type.
     """
     # rely on pandas for reading an excel file
     from pandas import read_excel
 
     df = read_excel(fspath(filename), sheet)
-    X = df.values[:, 1:]
+    X = df.iloc[:, 1:].to_numpy(dtype=dtype)
     row = dict(
         row_names=pandas_as_str(df.iloc[:, 0])
         if settings.restrict_index_types
@@ -87,7 +92,9 @@ def read_excel(
     return AnnData(X, row, col)
 
 
-def read_umi_tools(filename: PathLike[str] | str, dtype=None) -> AnnData:
+def read_umi_tools(
+    filename: PathLike[str] | str, dtype: DTypeLike | None = None
+) -> AnnData:
     """\
     Read a gzipped condensed count matrix from umi_tools.
 
@@ -102,7 +109,7 @@ def read_umi_tools(filename: PathLike[str] | str, dtype=None) -> AnnData:
 
     X = sparse.csr_matrix(
         (table["count"], (table["cell"].cat.codes, table["gene"].cat.codes)),
-        dtype=dtype,
+        dtype=None if dtype is None else np.dtype(dtype),
     )
     obs = pd.DataFrame(index=pd.Index(table["cell"].cat.categories, name="cell"))
     var = pd.DataFrame(index=pd.Index(table["gene"].cat.categories, name="gene"))
@@ -144,24 +151,13 @@ def read_hdf(filename: PathLike[str] | str, key: str) -> AnnData:
     return adata
 
 
-def _fmt_loom_axis_attrs(
-    input: MutableMapping, idx_name: str, dimm_mapping: Mapping[str, Iterable[str]]
-) -> tuple[pd.DataFrame, Mapping[str, np.ndarray]]:
-    axis_df = pd.DataFrame()
-    axis_mapping = {}
-    for key, names in dimm_mapping.items():
-        axis_mapping[key] = np.array([input.pop(name) for name in names]).T
-
-    for k, v in input.items():
-        if v.ndim > 1 and v.shape[1] > 1:
-            axis_mapping[k] = v
-        else:
-            axis_df[k] = v
-
-    if idx_name in axis_df:
-        axis_df = axis_df.set_index(idx_name, drop=True)
-
-    return axis_df, axis_mapping
+def read_loom(*args: object, **kwargs: object) -> NoReturn:
+    # still importable since scanpy (as of 1.13) imports it eagerly
+    msg = (
+        "`read_loom` has been removed. "
+        "Convert your file to another format, e.g. `.h5ad` (using anndata<0.14)."
+    )
+    raise RuntimeError(msg)
 
 
 def read_mtx(filename: PathLike[str] | str, dtype: str = "float32") -> AnnData:
@@ -238,7 +234,7 @@ def read_text(
             )
 
 
-def _iter_lines(file_like: Iterable[str]) -> Generator[str, None, None]:
+def _iter_lines(file_like: Iterable[str]) -> Generator[str]:
     """Helper for iterating only nonempty lines without line breaks"""
     for line in file_like:
         line = line.rstrip("\r\n")

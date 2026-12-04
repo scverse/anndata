@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 # TODO: remove filters (here and elsewhere) once https://github.com/scverse/scanpy/issues/3879 is fixed
 _RST_FILTERS: Sequence[WarningFilter] = (
     ("ignore", r"Moving element.*uns.*to.*obsp", FutureWarning, "", 0),
+    # TODO: remove once a scanpy prerelease > 1.13.0a2 contains scverse/scanpy#4372
+    ("ignore", r"unclosed file.*10x_pbmc68k_reduced", ResourceWarning, "", 0),
 )
 
 
@@ -52,7 +54,7 @@ def _anndata_test_env(request: pytest.FixtureRequest) -> None:
 @pytest.fixture
 def _doctest_env(
     request: pytest.FixtureRequest, cache: pytest.Cache, tmp_path: Path
-) -> Generator[None, None, None]:
+) -> Generator[None]:
     from contextlib import chdir
 
     from scanpy import settings
@@ -124,7 +126,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 def pytest_collection_modifyitems(
     session: pytest.Session, config: pytest.Config, items: Iterable[pytest.Item]
-):
+) -> None:
     for item in items:
         if "zarr" in item.name:
             item.add_marker("zarr_io")

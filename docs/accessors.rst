@@ -136,6 +136,17 @@ See :class:`AdAcc` for examples of how to use it to create :term:`reference`\ s 
                 - :attr:`~GraphAcc.dim`, :attr:`~GraphAcc.k`
                 - :attr:`~AdAcc.obsp`\ `[key]`, :attr:`~AdAcc.varp`\ `[key]`
                 - `A.obsp["e"][:, "c1"]`, `A.vbsp["e"]["g0", :]`
+            -   - :class:`DFAcc` (base class of :class:`MetaAcc`)
+                - :attr:`~DFAcc.frame_acc`
+                - :attr:`MultiAcc.DF`, :attr:`ItemAcc.DF`
+                - `A.obsm["d"].DF["c"]`, `A.uns["df"].DF["c"]`
+            -   - :class:`ItemAcc`
+                - :attr:`~ItemAcc.path`
+                - :attr:`~AdAcc.uns`\ `[key]`
+                - none, but can be cast: `A.uns["a"].AD.obs["c"]`, `A.uns["a"].DF["c"]`
+
+        Every :term:`reference accessor` has a :attr:`~RefAcc.scope`: the element whose `.AD` cast it’s in, e.g. `A.uns["a"].AD.obs.scope == A.uns["a"]`, or `None` at the top level.
+        Such elements are :class:`ScopeAcc`\ s (like :class:`ItemAcc`).
 
     mapping accessor
         :class:`!MapAcc` subclasses can be indexed with a string to create :term:`reference accessor`\ s,
@@ -152,6 +163,7 @@ See :class:`AdAcc` for examples of how to use it to create :term:`reference`\ s 
             LayerMapAcc
             MultiMapAcc
             GraphMapAcc
+            UnsMapAcc
 
 ..  this indented code makes autosummary generate the pages
     ..  autosummary::
@@ -162,11 +174,15 @@ See :class:`AdAcc` for examples of how to use it to create :term:`reference`\ s 
         MetaAcc
         MultiAcc
         GraphAcc
+        DFAcc
+        ItemAcc
+        ScopeAcc
 
     ..  autosummary::
         :toctree: generated/
 
         Idx2D
+        AccJson
         NO_IDX
 
 ..  toctree::
@@ -176,7 +192,11 @@ See :class:`AdAcc` for examples of how to use it to create :term:`reference`\ s 
     generated/anndata.acc.MetaAcc
     generated/anndata.acc.MultiAcc
     generated/anndata.acc.GraphAcc
+    generated/anndata.acc.DFAcc
+    generated/anndata.acc.ItemAcc
+    generated/anndata.acc.ScopeAcc
     generated/anndata.acc.Idx2D
+    generated/anndata.acc.AccJson
     generated/anndata.acc.NO_IDX
 
 Serialization
@@ -197,6 +217,12 @@ as the same lists without the trailing index:
 ['obsm', 'pca']
 >>> A.from_json(["layers", None])
 A.X
+
+Items in `.uns` store their path as a nested list,
+and casts (`.AD`, `.DF`) add the cast name and its payload:
+
+>>> A.to_json(A.uns["n"].AD.obs["x"])
+['uns', ['n'], 'AD', ['obs', 'x']]
 
 Pass `vec=True` or `vec=False` to :meth:`~AdAcc.from_json`
 to accept only :term:`reference`\ s or only :term:`reference accessor`\ s,
@@ -257,6 +283,21 @@ There are three layers of extensibility:
     A.obs[['a', 'b']]
 
     Note that for implementing :meth:`RefAcc.get` when subclassing, you will need :class:`NO_IDX`.
+    For your accessor to work when nested (e.g. in `A.uns["a"].AD`):
+
+    -   :meth:`RefAcc.get`, :meth:`~RefAcc.set`, and :meth:`~RefAcc.isin` should go through
+        :meth:`RefAcc.container` instead of using the passed AnnData object directly, and
+    -   :meth:`RefAcc.isin` should return `False` when `super().isin(data, idx)` does,
+        before calling :meth:`~RefAcc.container`, which would fail if e.g. the `.AD` cast is invalid:
+
+    ..  code-block:: python
+
+        def isin(self, data, idx=None, /):
+            if not super().isin(data, idx):
+                return False
+            return self.k in self.container(data).layers
+
+    To refer to another data frame, subclass :class:`DFAcc` and override :meth:`DFAcc.frame`.
 
 
 #.  subclass :class:`AdAcc` to add new accessors:
@@ -275,3 +316,17 @@ There are three layers of extensibility:
     >>> A = EHRAcc()
     >>> A.tem["visit_id"]
     A.tem['visit_id']
+
+To make your subclasses writable (see :ref:`accessor encoding <accessor>`),
+register your :class:`AdAcc` instance as an ``anndata.acc`` entry point named after your project,
+and make sure its :meth:`~AdAcc.to_json` and :meth:`~AdAcc.from_json` round-trip them:
+
+..  code-block:: toml
+
+    [project.entry-points."anndata.acc"]
+    my-project = "my_project.acc:A"
+
+anndata picks the entry point whose module is in the same top-level package as your classes,
+and stores ``my-project`` with the written element so it can find your :class:`AdAcc` when reading it.
+If no entry point matches, it isn’t named after the project that registers it, or your :class:`AdAcc` cannot reproduce the original accessor from its JSON form,
+writing fails instead of losing information.

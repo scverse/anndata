@@ -19,6 +19,7 @@ import anndata as ad
 from anndata._io.specs.registry import IORegistryError, to_writeable
 from anndata._io.utils import report_read_key_on_error
 from anndata._io.zarr import fast_zarr_context
+from anndata.compat import _clean_uns
 from anndata.tests.helpers import jnp
 
 if TYPE_CHECKING:
@@ -76,6 +77,21 @@ def test_write_error_info(diskfmt, diskfmt_store):
         write(a)
 
 
+def test_clean_uns() -> None:
+    adata = ad.AnnData(
+        uns=dict(species_categories=["a", "b"]),
+        obs=pd.DataFrame({"species": [0, 1, 0]}, index=["a", "b", "c"]),
+        var=pd.DataFrame({"species": [0, 1, 0, 2]}, index=["a", "b", "c", "d"]),
+    )
+    _clean_uns(adata)
+    assert "species_categories" not in adata.uns
+    assert isinstance(adata.obs["species"].dtype, pd.CategoricalDtype)
+    assert adata.obs["species"].tolist() == ["a", "b", "a"]
+    # var’s categories were overwritten by obs’s,
+    # which we can detect here because var has too high codes
+    assert pd.api.types.is_integer_dtype(adata.var["species"])
+
+
 @pytest.mark.parametrize(
     "group_fn",
     [
@@ -106,13 +122,13 @@ def test_only_child_key_reported_on_failure(tmp_path, group_fn):
 
 
 @pytest.mark.parametrize("to", [np.array, pd.Series, lambda x: x])
-def test_to_writeable_passthrough(to: Callable[[list], np.ndarray | pd.Series | list]):
+def test_to_writeable_passthrough(to: Callable[[list[int]], object]):
     x = to([1, 2, 3])
     result = to_writeable(x)
     assert result is x
 
 
-def get_gpu_devices() -> list:
+def get_gpu_devices() -> list[object]:
     assert jnp is not None
     return [
         d

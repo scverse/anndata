@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import importlib.resources
 import json
+import re
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
@@ -18,12 +19,23 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection
     from typing import Any, Literal
 
-    from anndata.acc import AdRef, GraphAcc, LayerAcc, MapAcc, MultiAcc, MultiMapAcc
+    from anndata.acc import (
+        AdAcc,
+        AdRef,
+        DFAcc,
+        GraphAcc,
+        ItemAcc,
+        LayerAcc,
+        MapAcc,
+        MetaAcc,
+        MultiAcc,
+        MultiMapAcc,
+    )
 
-    type MatrixAcc = LayerAcc | MultiAcc | GraphAcc
+    type MatrixAcc = LayerAcc | MultiAcc | GraphAcc | ItemAcc | DFAcc | AdAcc
 
 
-type AdRefSer = Sequence[str | int | None]
+type AdRefSer = Sequence[str | int | AdRefSer | None]
 
 with importlib.resources.open_text("anndata.acc", "acc-schema-v1.json") as f:
     SCHEMA = json.load(f)
@@ -49,9 +61,21 @@ PATHS: list[tuple[AdRef, AdRefSer]] = [
     (A.layers["a"]["cell-77", :], ["layers", "a", "cell-77", None]),
     (A.obsm["umap"][0], ["obsm", "umap", 0]),
     (A.obsm["umap"][1], ["obsm", "umap", 1]),
+    (A.varm["df"][:, 0], ["varm", "df", 0]),
     (A.varp["cons"][:, :], ["varp", "cons", None, None]),
     (A.varp["cons"]["gene-46", :], ["varp", "cons", "gene-46", None]),
     (A.varp["cons"][:, "gene-46"], ["varp", "cons", None, "gene-46"]),
+    (A.varm["df"].DF["a"], ["varm", "df", "DF", "a"]),
+    (A.uns["df"].DF.index, ["uns", ["df"], "DF", None]),
+    (A.uns["n"].AD.obs["x"], ["uns", ["n"], "AD", ["obs", "x"]]),
+    (
+        A.uns["n"]["o"].AD.obsm["df"].DF["c"],
+        ["uns", ["n", "o"], "AD", ["obsm", "df", "DF", "c"]],
+    ),
+    (
+        A.uns["n"].AD.uns["m"].AD.X[:, "g"],
+        ["uns", ["n"], "AD", ["uns", ["m"], "AD", ["layers", None, None, "g"]]],
+    ),
 ]
 
 
@@ -107,6 +131,15 @@ MATRICES: list[tuple[MatrixAcc, AdRefSer]] = [
     (A.varm["PCs"], ["varm", "PCs"]),
     (A.obsp["conn"], ["obsp", "conn"]),
     (A.varp["cons"], ["varp", "cons"]),
+    (A.uns["a"], ["uns", ["a"]]),
+    (A.uns["a"]["b"], ["uns", ["a", "b"]]),
+    (A.uns["n"].AD.obsm["p"], ["uns", ["n"], "AD", ["obsm", "p"]]),
+    (A.uns["n"].AD.uns["m"], ["uns", ["n"], "AD", ["uns", ["m"]]]),
+    (A.obsm["df"].DF, ["obsm", "df", "DF"]),
+    (A.uns["df"].DF, ["uns", ["df"], "DF"]),
+    (A.uns["n"].AD.varm["df"].DF, ["uns", ["n"], "AD", ["varm", "df", "DF"]]),
+    (A.uns["n"].AD, ["uns", ["n"], "AD"]),
+    (A.uns["n"].AD.uns["m"].AD, ["uns", ["n"], "AD", ["uns", ["m"], "AD"]]),
 ]
 
 
@@ -134,6 +167,9 @@ def test_serialization_matrix(
         pytest.param(["obsm", "umap"], True, id="obsm-matrix-as-vec"),
         pytest.param(["obsm", "umap", 0], False, id="obsm-vec-as-matrix"),
         pytest.param(["varp", "cons"], True, id="varp-matrix-as-vec"),
+        pytest.param(["uns", ["a"]], True, id="uns-item-as-vec"),
+        pytest.param(["uns", ["a"], "DF", "c"], False, id="uns-df-vec-as-matrix"),
+        pytest.param(["uns", ["a"], "AD", ["obsm", "p"]], True, id="ad-acc-as-vec"),
     ],
 )
 def test_from_json_vec_mismatch(
@@ -143,9 +179,31 @@ def test_from_json_vec_mismatch(
         A.from_json(serialized, vec=vec)
 
 
-def test_to_json_unsupported() -> None:
-    with pytest.raises(TypeError, match=r"Unsupported accessor A\.obs"):
-        A.to_json(A.obs)  # type: ignore[arg-type]
+@pytest.mark.parametrize("acc", [A.obs, A.uns["n"].AD.var, A], ids=str)
+def test_to_json_unsupported(acc: MetaAcc | AdAcc) -> None:
+    with pytest.raises(
+        TypeError, match=rf"Unsupported accessor {re.escape(repr(acc))}$"
+    ):
+        A.to_json(acc)
+
+
+@pytest.mark.parametrize(
+    "serialized",
+    [
+        pytest.param(["uns", []], id="empty-path"),
+        pytest.param(["uns", [0]], id="int-first"),
+        pytest.param(["uns", ["a", 0]], id="int-in-path"),
+        pytest.param(["uns", ["a", True]], id="bool-in-path"),
+        pytest.param(["uns", ["a"], "XX", "c"], id="unknown-cast"),
+        pytest.param(["obsm", "p", "AD", ["obs", "x"]], id="ad-cast-on-obsm"),
+        pytest.param(["uns", ["a"], ["DF", "c"]], id="nested-cast"),
+    ],
+)
+def test_from_json_invalid(serialized: AdRefSer) -> None:
+    with pytest.raises(jsonschema.ValidationError):
+        validate(serialized)
+    with pytest.raises(ValueError, match=r"Failed to parse"):
+        A.from_json(serialized)
 
 
 @pytest.mark.parametrize(
@@ -289,7 +347,7 @@ def test_special[C](
 @pytest.mark.parametrize(
     "ref_or_acc",
     [
-        *(p[0] for p in PATHS),
+        *(p[0] for p in PATHS if p[1][0] != "uns"),  # see test_nested.py for those
         A.X,
         A.obs,
         A.layers,
@@ -316,7 +374,6 @@ def test_in(adata: AnnData, ref_or_acc: AdRef | MapAcc) -> None:
         A.obsm["umap"][:, 3],
         A.obsm["umap"][:, -3],
         A.obsm["b"],
-        A.varm,
         A.obsp,
         A.varp["cons"]["cell-1", :],  # not a var name
         A.varp["cons"][:, "cell-2"],  # not a var name either
@@ -346,7 +403,9 @@ def test_not_in_empty(ad_ref: AdRef) -> None:
     ],
 )
 def test_get_full_array(
-    adata: AnnData, acc: object, expected: Callable[[AnnData], object]
+    adata: AnnData,
+    acc: LayerAcc | MetaAcc | MultiAcc | GraphAcc,
+    expected: Callable[[AnnData], object],
 ) -> None:
     assert expected(adata) is adata[acc]
 
@@ -354,7 +413,7 @@ def test_get_full_array(
 @pytest.mark.parametrize("acc", [A.obsm, A.varm], ids=str)
 def test_get_full_array_map_unsupported(adata: AnnData, acc: MultiMapAcc) -> None:
     with pytest.raises(IndexError, match=rf"Cannot index with {acc}"):
-        adata[acc]
+        adata[acc]  # type: ignore[call-overload]  # deliberately invalid
 
 
 @pytest.mark.parametrize(

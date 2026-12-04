@@ -164,7 +164,7 @@ def test_views():
     assert adata_subset.obs["foo"].tolist() == list(range(2))
 
 
-def test_convert_error():
+def test_convert_error() -> None:
     adata = ad.AnnData(np.array([[1, 2], [3, 0]]))
     no_array = [[1], []]
 
@@ -172,7 +172,7 @@ def test_convert_error():
         adata[:, 0].X = no_array
 
 
-def test_view_subset_shapes():
+def test_view_subset_shapes() -> None:
     adata = gen_adata((20, 10), **GEN_ADATA_DASK_ARGS)
 
     view = adata[:, ::2]
@@ -311,7 +311,7 @@ def test_drop_obs_column():
     assert subset.obs.drop(columns=["oanno1"]).columns.tolist() == ["oanno2", "oanno3"]
     assert subset.is_view
     # would modify obs, so it should actualize subset and not modify adata
-    subset.obs.drop(columns=["oanno1"], inplace=True)
+    subset.obs.drop(columns=["oanno1"], inplace=True)  # noqa: PD002
     assert not subset.is_view
     assert subset.obs.columns.tolist() == ["oanno2", "oanno3"]
 
@@ -594,7 +594,7 @@ def test_view_setattr_machinery(attr, subset_func, subset_func2):
     assert_equal(actual, view, exact=True)
 
 
-def test_layers_view():
+def test_layers_view() -> None:
     X = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
     L = np.array([[10, 11, 12], [13, 14, 15], [16, 17, 18]])
     real_adata = ad.AnnData(X)
@@ -701,7 +701,7 @@ def test_view_different_type_indices(matrix_type):
     assert_equal(orig[integer_list_mask, :].X, orig.X[integer_list_mask, :])
 
 
-def test_view_retains_ndarray_subclass():
+def test_view_retains_ndarray_subclass() -> None:
     adata = ad.AnnData(np.zeros((10, 10)))
     adata.obsm["foo"] = np.zeros((10, 5)).view(NDArraySubclass)
 
@@ -711,7 +711,7 @@ def test_view_retains_ndarray_subclass():
     assert view.obsm["foo"].shape == (5, 5)
 
 
-def test_modify_uns_in_copy():
+def test_modify_uns_in_copy() -> None:
     # https://github.com/scverse/anndata/issues/571
     adata = ad.AnnData(np.ones((5, 5)), uns={"parent": {"key": "value"}})
     adata_copy = adata[:3].copy()
@@ -847,7 +847,7 @@ def test_copy_X_dtype():
     assert adata_c.X.dtype == adata.X.dtype
 
 
-def test_x_none():
+def test_x_none() -> None:
     orig = ad.AnnData(obs=pd.DataFrame(index=np.arange(50)))
     assert orig.shape == (50, 0)
     view = orig[2:4]
@@ -879,8 +879,8 @@ def test_dataframe_view_index_setting():
         a2.obs.index = a2.obs.index.map(lambda x: x[-1])
     assert not isinstance(a2.obs, ad._core.views.DataFrameView)
     assert isinstance(a2.obs, pd.DataFrame)
-    assert a1.obs.index.values.tolist() == ["aa", "bb"]
-    assert a2.obs.index.values.tolist() == ["a", "b"]
+    assert a1.obs.index.tolist() == ["aa", "bb"]
+    assert a2.obs.index.tolist() == ["a", "b"]
 
 
 def _n(t: Callable[..., Any]) -> str:
@@ -933,7 +933,7 @@ def test_index_types(mk_idx: Callable[[], Index], expected: ad.AnnData) -> None:
 
 
 def test_ellipsis_index(
-    ellipsis_index: tuple[EllipsisType | slice, ...] | EllipsisType,
+    ellipsis_index: Index,
     equivalent_ellipsis_index: tuple[slice, slice],
     matrix_type,
 ):
@@ -953,7 +953,7 @@ def test_ellipsis_index(
 )
 def test_index_3d_errors(index: tuple[int | EllipsisType, ...], expected_error: str):
     with pytest.raises(IndexError, match=expected_error):
-        gen_adata((10, 10))[index]
+        gen_adata((10, 10))[index]  # type: ignore[index]  # deliberately invalid
 
 
 @pytest.mark.parametrize(
@@ -980,7 +980,7 @@ def test_index_float_sequence_raises_error(
 ) -> None:
     adata = gen_adata((10, 10))
     with pytest.raises(IndexError, match=r"has floating point values"):
-        adata[index]
+        adata[index]  # type: ignore[index]  # deliberately invalid
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
@@ -1038,7 +1038,7 @@ def test_jax_indexer(dtype: np.dtype) -> None:
 )
 @pytest.mark.array_api
 def test_index_into_jax(
-    index: np.ndarray | slice | EllipsisType | tuple[np.ndarray, ...],
+    index: np.ndarray | slice | EllipsisType | tuple[np.ndarray, np.ndarray],
 ) -> None:
     assert jnp is not None
     X = np.random.default_rng().random((10, 10))
@@ -1132,8 +1132,8 @@ def test_double_index_jax(*, to_bool: bool, mixed: bool) -> None:
         if mixed:
             bool_mask[subset2] = True
         else:
-            bool_mask = bool_mask.at[subset2].set(True)
-        v2 = adata[jnp.zeros(10).astype("bool").at[subset1].set(True), :][bool_mask, :]
+            bool_mask = bool_mask.at[subset2].set(True)  # noqa: PD008
+        v2 = adata[jnp.zeros(10).astype("bool").at[subset1].set(True), :][bool_mask, :]  # noqa: PD008
     else:
         v2 = adata[subset1, :][subset2, :]
 

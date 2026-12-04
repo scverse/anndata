@@ -6,15 +6,20 @@ from pathlib import Path
 from subprocess import run
 from typing import TYPE_CHECKING
 
+import numpy as np
+import pandas as pd
 import pytest
 import zarr
 import zarr.storage
+from scipy import sparse
 
 import anndata as ad
 from anndata.tests.helpers import assert_equal
 
 if TYPE_CHECKING:
     from typing import Literal
+
+    from zarr.storage import MemoryStore
 
 ARCHIVE_PTH = Path(__file__).parent / "data/archives"
 
@@ -36,8 +41,8 @@ def read_archive(
         return ad.read_h5ad(path), path
     if format == "zarr":
         path = archive_dir / "adata.zarr.zip"
-        store = zarr.storage.ZipStore(path)
-        return ad.read_zarr(store), path
+        with zarr.storage.ZipStore(path, mode="r") as store:
+            return ad.read_zarr(store), path
     pytest.fail(f"Unknown format: {format}")
 
 
@@ -62,3 +67,27 @@ def test_no_diff(tmp_path: Path, archive_dir: Path) -> None:
         ["h5diff", "-c", in_path, out_path], check=False, capture_output=True, text=True
     )
     assert diff_proc.returncode == 0, diff_proc.stdout
+
+
+def test_clean_uns_backwards_compat(
+    diskfmt_store: Path | MemoryStore, diskfmt: Literal["h5ad", "zarr"]
+) -> None:
+    write = lambda x, y: getattr(x, f"write_{diskfmt}")(y)
+    read = getattr(ad, f"read_{diskfmt}")
+
+    orig = ad.AnnData(
+        sparse.csr_matrix((3, 5), dtype=np.float32),
+        obs=pd.DataFrame(
+            {"a": pd.Categorical(list("aab")), "b": [1, 2, 3]},
+            index=[f"cell_{i}" for i in range(3)],
+        ),
+        uns={
+            "a_categories": "some string",
+            "b_categories": "another string",
+        },
+    )
+
+    write(orig, diskfmt_store)
+    from_disk = read(diskfmt_store)
+
+    assert_equal(orig, from_disk)
