@@ -295,3 +295,48 @@ def test_nullable_string_index_decoding(tmp_path: Path):
 
     assert obs_names == expected_obs
     assert var_names == expected_var
+
+
+@pytest.mark.parametrize(
+    ("chunks", "expected"), [(None, ((3, 5, 2), (2,))), ((4, -1), ((4, 4, 2), (2,)))]
+)
+@pytest.mark.parametrize(
+    "grid",
+    [
+        pytest.param(dict(chunks=[[3, 5, 2], [2]]), id="unsharded"),
+        pytest.param(dict(chunks=(1, 2), shards=[[3, 5, 2], [2]]), id="sharded"),
+    ],
+)
+def test_read_elem_lazy_rectilinear(grid, chunks, expected):
+    # e.g. a virtual concatenation of arrays whose last chunks are partial
+    g = zarr.open_group(MemoryStore(), mode="w")
+    attrs = {"encoding-type": "array", "encoding-version": "0.2.0"}
+    data = np.arange(20.0).reshape(10, 2)
+    with zarr.config.set({"array.rectilinear_chunks": True}):
+        arr = g.create_array("x", shape=(10, 2), dtype="f8", attributes=attrs, **grid)
+        arr[:] = data
+        x = read_elem_lazy(g["x"], chunks=chunks)
+        assert x.chunks == expected
+        np.testing.assert_array_equal(x[2:7].compute(), data[2:7])
+
+
+def test_read_lazy_rectilinear_categorical():
+    g = zarr.open_group(MemoryStore(), mode="w")
+    obs = pd.DataFrame(
+        {"c": pd.Categorical(list("abcab") * 2)}, index=[str(i) for i in range(10)]
+    )
+    write_elem(g, "obs", obs)
+    codes = g["obs/c/codes"]
+    values, attrs = codes[:], dict(codes.attrs)
+    del g["obs/c"]["codes"]
+    with zarr.config.set({"array.rectilinear_chunks": True}):
+        new = g["obs/c"].create_array(
+            "codes",
+            shape=(10,),
+            chunks=[[3, 5, 2]],
+            dtype=values.dtype,
+            attributes=attrs,
+        )
+        new[:] = values
+        df = read_elem_lazy(g["obs"])
+        assert list(df["c"].to_series()) == list(obs["c"])
