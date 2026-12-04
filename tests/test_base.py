@@ -592,7 +592,7 @@ def test_slicing_remove_unused_categories() -> None:
     adata = AnnData(
         np.array([[1, 2], [3, 4], [5, 6], [7, 8]]), dict(k=["a", "a", "b", "b"])
     )
-    adata._sanitize()
+    adata.strings_to_categoricals()
     assert adata[2:4].obs["k"].cat.categories.tolist() == ["b"]
 
 
@@ -601,7 +601,7 @@ def test_slicing_dont_remove_unused_categories() -> None:
         adata = AnnData(
             np.array([[1, 2], [3, 4], [5, 6], [7, 8]]), dict(k=["a", "a", "b", "b"])
         )
-        adata._sanitize()
+        adata.strings_to_categoricals()
         assert adata[2:4].obs["k"].cat.categories.tolist() == ["a", "b"]
 
 
@@ -702,8 +702,7 @@ def test_rename_categories() -> None:
     adata.uns["tool"]["params"] = dict(groupby="cat_anno")
 
     new_categories = ["c", "d"]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
+    with pytest.warns(FutureWarning, match=r"cat\.rename_categories"):
         adata.rename_categories("cat_anno", new_categories)
 
     assert list(adata.obs["cat_anno"].cat.categories) == new_categories
