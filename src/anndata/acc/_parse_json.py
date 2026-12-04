@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from operator import index
+from typing import TYPE_CHECKING, SupportsIndex, cast
 
 from . import (
     AdAcc,
@@ -28,9 +29,9 @@ def _as_idx_2d(data: Sequence[object]) -> Idx2D | None:
     match data:
         case None, None:
             return (slice(None), slice(None))
-        case None, str(i):
+        case None, str(i) | int(i):
             return (slice(None), i)
-        case str(i), None:
+        case str(i) | int(i), None:
             return (i, slice(None))
         case _:  # e.g two strings or a longer sequence
             return None
@@ -96,9 +97,12 @@ def _parse_json[R: AdRef](  # noqa: PLR0911
             raise ValueError(msg)
 
 
-def _idx_2d_ser(idx: Idx2D) -> tuple[str | None, str | None]:
+def _idx_2d_ser(idx: Idx2D) -> tuple[str | int | None, str | int | None]:
     i, j = idx
-    return (i if isinstance(i, str) else None, j if isinstance(j, str) else None)
+    return (
+        i if isinstance(i, str) else index(i) if isinstance(i, SupportsIndex) else None,
+        j if isinstance(j, str) else index(j) if isinstance(j, SupportsIndex) else None,
+    )
 
 
 def to_json(ref: AdRef | RefAcc | AdAcc) -> list[str | int | AccJson | None]:
