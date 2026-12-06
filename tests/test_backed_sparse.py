@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from functools import partial
 from itertools import product
 from typing import TYPE_CHECKING, Literal, cast
@@ -14,7 +15,12 @@ from zarr.storage import MemoryStore
 
 import anndata as ad
 from anndata._core.anndata import AnnData
-from anndata._core.sparse_dataset import BaseCompressedSparseDataset, sparse_dataset
+from anndata._core.sparse_dataset import (
+    BackedSparseMatrix,
+    BaseCompressedSparseDataset,
+    _index_in_memory,
+    sparse_dataset,
+)
 from anndata._io.specs.registry import read_elem_lazy
 from anndata.abc import CSCDataset, CSRDataset
 from anndata.compat import CSArray, CSMatrix, DaskArray
@@ -739,3 +745,80 @@ def test_append_overflow_check(group_fn, sparse_class, tmp_path):
 
     # Check for any modification
     assert_equal(backed, orig_mtx)
+
+
+@pytest.mark.parametrize("fmt", ["csr", "csc"])
+@pytest.mark.parametrize(
+    ("backend", "use_gpu"),
+    [
+        pytest.param("h5ad", False, id="h5ad"),
+        pytest.param("zarr", False, id="zarr"),
+        pytest.param("zarr", True, id="zarr-gpu", marks=pytest.mark.gpu),
+    ],
+)
+def test_minor_subset_zero_copy(
+    tmp_path: Path,
+    fmt: Literal["csr", "csc"],
+    backend: Literal["h5ad", "zarr"],
+    *,
+    use_gpu: bool,
+    mocker: MockerFixture,
+):
+    is_csr = fmt == "csr"
+    major_size, minor_size = 10, 7
+    shape = (major_size, minor_size) if is_csr else (minor_size, major_size)
+    mtx = sparse.random(*shape, density=0.5, format=fmt, random_state=0)
+    expected_cls = BackedSparseMatrix.memory_class(csr=is_csr, gpu=use_gpu)
+
+    f = open_store(tmp_path / "test.h5ad" if backend == "h5ad" else MemoryStore())
+    ad.io.write_elem(f, "X", mtx)
+
+    def orient(maj: Idx, min_: slice) -> tuple[Idx, Idx]:
+        return (maj, min_) if is_csr else (min_, maj)
+
+    full_keys = [
+        orient(slice(None), slice(None)),
+        orient(slice(None), slice(0, minor_size)),
+        orient(slice(1, 5), slice(None)),
+        orient(slice(1, 5), slice(0, minor_size)),
+    ]
+    partial_keys = [
+        orient(slice(None), slice(None, None, 2)),
+        orient(slice(None), slice(1, minor_size)),
+        orient(slice(None), slice(None, None, -1)),
+        orient(slice(1, 5), slice(None, None, 2)),
+    ]
+    if not use_gpu:
+        full_keys.extend([
+            orient(1, slice(None)),
+            orient(slice(1, 2), slice(None)),
+            orient(np.array([0, 2]), slice(None)),
+            orient(np.array([4, 1, 7]), slice(None)),
+        ])
+        partial_keys.extend([
+            orient(1, slice(None, None, 2)),
+            orient(np.array([0, 2]), slice(1, minor_size)),
+        ])
+
+    construct = mocker.spy(BackedSparseMatrix, "_construct")
+    minor_subset = mocker.spy(BackedSparseMatrix, "_minor_subset")
+    with zarr.config.enable_gpu() if use_gpu else nullcontext():
+        ds = sparse_dataset(subgroup(f, "X"))
+        for key in full_keys:
+            result = ds[key]
+            assert type(result) is expected_cls
+            assert result is construct.spy_return
+            assert_equal(result, _index_in_memory(mtx, *key))
+
+        if not use_gpu:
+            list_key = ([0, 2], slice(None)) if is_csr else (slice(None), [0, 2])
+            list_result = AnnData(X=ds)[list_key].X
+            assert isinstance(list_result, expected_cls)
+            assert minor_subset.spy_return is construct.spy_return
+            assert_equal(list_result, _index_in_memory(mtx, *list_key))
+
+        for key in partial_keys:
+            result = ds[key]
+            assert type(result) is expected_cls
+            assert result is not construct.spy_return
+            assert_equal(result, _index_in_memory(mtx, *key))
