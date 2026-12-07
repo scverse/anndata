@@ -1220,3 +1220,16 @@ def test_write_dataframe_column_updates_order(
         expected.columns
     )
     pd.testing.assert_frame_equal(cast("pd.DataFrame", read_elem(group)), expected)
+
+
+def test_write_rectilinear_zarr_to_h5(tmp_path):
+    data = np.arange(20.0).reshape(10, 2)
+    g = zarr.open_group(MemoryStore(), mode="w")
+    with zarr.config.set({"array.rectilinear_chunks": True}):
+        # unsharded: `.chunks` only raises without shards
+        write_elem(
+            g, "X", data, dataset_kwargs=dict(chunks=[[3, 5, 2], [2]], shards=None)
+        )
+        with h5py.File(tmp_path / "x.h5", "w") as f:
+            write_elem(f, "X", g["X"])
+            np.testing.assert_array_equal(f["X"][:], data)

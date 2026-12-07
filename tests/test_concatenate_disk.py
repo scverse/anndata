@@ -8,6 +8,7 @@ import h5py
 import numpy as np
 import pandas as pd
 import pytest
+import zarr
 from scipy import sparse
 from zarr.storage import MemoryStore
 
@@ -387,3 +388,27 @@ def test_max_loaded_elems_chunks_sparse_x(
     )
     assert appended_rows
     assert max(appended_rows) * n_vars <= max_loaded_elems
+
+
+def test_concat_on_disk_rectilinear(tmp_path):
+    adatas = [
+        AnnData(
+            np.arange(20.0).reshape(10, 2) + i,
+            obs=pd.DataFrame(index=[f"{i}-{j}" for j in range(10)]),
+        )
+        for i in range(2)
+    ]
+    with zarr.config.set({"array.rectilinear_chunks": True}):
+        for i, adata in enumerate(adatas):
+            g = zarr.open_group(tmp_path / f"{i}.zarr", mode="w")
+            write_elem(g, "/", adata)
+            write_elem(
+                g,
+                "X",
+                adata.X,
+                dataset_kwargs=dict(chunks=(1, 2), shards=[[3, 5, 2], [2]]),
+            )
+        concat_on_disk(
+            [tmp_path / f"{i}.zarr" for i in range(2)], tmp_path / "out.zarr"
+        )
+        assert_equal(ad.read_zarr(tmp_path / "out.zarr"), concat(adatas))

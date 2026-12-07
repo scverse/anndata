@@ -320,31 +320,45 @@ def test_read_elem_lazy_rectilinear(grid, chunks, expected):
         np.testing.assert_array_equal(x[2:7].compute(), data[2:7])
 
 
-def test_read_elem_lazy_zero_length():
+@pytest.mark.parametrize(
+    "chunks", [(2, 3), [[3, 5, 2], [3]]], ids=["regular", "rectilinear"]
+)
+def test_read_elem_lazy_zero_length(chunks):
     attrs = {"encoding-type": "array", "encoding-version": "0.2.0"}
-    arr = zarr.create_array(
-        {}, shape=(0, 3), chunks=(2, 3), dtype="f8", attributes=attrs
-    )
-    assert read_elem_lazy(arr).chunks == ((0,), (3,))
-
-
-def test_read_lazy_rectilinear_categorical():
-    g = zarr.open_group(MemoryStore(), mode="w")
-    obs = pd.DataFrame(
-        {"c": pd.Categorical(list("abcab") * 2)}, index=[str(i) for i in range(10)]
-    )
-    write_elem(g, "obs", obs)
-    codes = g["obs/c/codes"]
-    values, attrs = codes[:], dict(codes.attrs)
-    del g["obs/c"]["codes"]
     with zarr.config.set({"array.rectilinear_chunks": True}):
-        new = g["obs/c"].create_array(
-            "codes",
-            shape=(10,),
-            chunks=[[3, 5, 2]],
-            dtype=values.dtype,
-            attributes=attrs,
+        arr = zarr.create_array(
+            {}, shape=(10, 3), chunks=chunks, dtype="f8", attributes=attrs
         )
-        new[:] = values
-        df = read_elem_lazy(g["obs"])
-        assert list(df["c"].to_series()) == list(obs["c"])
+        arr.resize((0, 3))
+        assert read_elem_lazy(arr).chunks == ((0,), (3,))
+
+
+# Consolidated metadata is not yet part of the zarr v3 spec
+@pytest.mark.filterwarnings("ignore:Consolidated metadata is:UserWarning")
+def test_read_lazy_rectilinear():
+    adata = AnnData(
+        np.arange(20.0).reshape(10, 2),
+        obs=pd.DataFrame(
+            {"n": np.arange(10.0), "c": pd.Categorical(list("abcab") * 2)},
+            index=[str(i) for i in range(10)],
+        ),
+    )
+    g = zarr.open_group(MemoryStore(), mode="w")
+    write_elem(g, "/", adata)
+    with zarr.config.set({"array.rectilinear_chunks": True}):
+        # dense, numeric column and categorical codes go through different read paths
+        for parent_key, name in [("/", "X"), ("obs", "n"), ("obs/c", "codes")]:
+            parent = g[parent_key]
+            values, attrs = parent[name][:], dict(parent[name].attrs)
+            del parent[name]
+            parent.create_array(
+                name,
+                shape=values.shape,
+                dtype=values.dtype,
+                attributes=attrs,
+                chunks=[[3, 5, 2], *([s] for s in values.shape[1:])],
+            )[:] = values
+        zarr.consolidate_metadata(g.store)
+        lazy = read_lazy(g.store)
+        assert lazy.X.chunks == ((3, 5, 2), (2,))
+        assert_equal(lazy.to_memory(), adata)

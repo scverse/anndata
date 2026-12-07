@@ -32,6 +32,7 @@ from anndata._io.utils import (
     IndexedLayout,
     _check_has_no_slash_key,
     check_key,
+    chunk_shape,
     df_children,
     mapping_items,
     read_df_index,
@@ -605,10 +606,11 @@ def _iter_chunks_for_copy(
         return dest.iter_chunks()
     else:
         shape = elem.shape
+        chunks = chunk_shape(elem)
         # Number of rows that works out to
         n_rows = max(
             ad.settings.min_rows_for_chunked_h5_copy,
-            elem.chunks[0] if elem.chunks is not None else 1,
+            chunks[0] if chunks is not None else 1,
         )
         return (slice(i, min(i + n_rows, shape[0])) for i in range(0, shape[0], n_rows))
 

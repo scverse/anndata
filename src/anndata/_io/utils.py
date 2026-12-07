@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
 import numpy as np
 import pandas as pd
+import zarr
 
 from .._core.sparse_dataset import BaseCompressedSparseDataset
 from .._write_compat import WriteCompat, WriteFeatures
@@ -21,7 +22,6 @@ if TYPE_CHECKING:
     from typing import Any, Literal
 
     import h5py
-    import zarr
     from pandas.core.dtypes.dtypes import BaseMaskedDtype
 
     from .. import AnnData
@@ -72,6 +72,17 @@ def idx_chunks_along_axis(shape: tuple[int, ...], axis: int, chunk_size: int):
         cur += chunk_size
     mutable_idx[axis] = slice(cur, None)
     yield tuple(mutable_idx)
+
+
+def chunk_shape(arr: object) -> tuple[int, ...] | None:
+    """Largest chunk along each axis, or `None` for unchunked arrays.
+
+    Zarr's `.chunks` raises for rectilinear chunk grids, `read_chunk_sizes` covers every grid.
+    """
+    if isinstance(arr, zarr.Array):
+        return tuple(max(s, default=0) for s in arr.read_chunk_sizes)
+    # AstypeView from h5py .astype() lacks chunks attribute
+    return getattr(arr, "chunks", None)
 
 
 def is_float(string):

@@ -233,8 +233,11 @@ def write_concat_dense(  # noqa: PLR0917
     """
     import dask.array as da
 
+    # `da.from_array` reads `.chunks`, which zarr refuses for rectilinear grids
     darrays = (
-        da.from_array(a, chunks="auto" if a.chunks is None else a.chunks)
+        read_elem_lazy(a)
+        if isinstance(a, zarr.Array)
+        else da.from_array(a, chunks="auto" if a.chunks is None else a.chunks)
         for a in arrays
     )
 
