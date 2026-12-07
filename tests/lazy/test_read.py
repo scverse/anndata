@@ -320,6 +320,14 @@ def test_read_elem_lazy_rectilinear(grid, chunks, expected):
         np.testing.assert_array_equal(x[2:7].compute(), data[2:7])
 
 
+def test_read_elem_lazy_zero_length():
+    attrs = {"encoding-type": "array", "encoding-version": "0.2.0"}
+    arr = zarr.create_array(
+        {}, shape=(0, 3), chunks=(2, 3), dtype="f8", attributes=attrs
+    )
+    assert read_elem_lazy(arr).chunks == ((0,), (3,))
+
+
 def test_read_lazy_rectilinear_categorical():
     g = zarr.open_group(MemoryStore(), mode="w")
     obs = pd.DataFrame(

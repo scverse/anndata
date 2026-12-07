@@ -35,15 +35,14 @@ if TYPE_CHECKING:
 
 class ZarrOrHDF5Wrapper[K: h5py.Dataset | H5AsTypeView | zarr.Array](XZarrArrayWrapper):
     def __init__(self, array: K) -> None:
-        # AstypeView from h5py .astype() lacks chunks attribute,
-        # zarr raises NotImplementedError for rectilinear chunk grids
-        try:
-            self.chunks = getattr(array, "chunks", None)
-        except NotImplementedError:
-            self.chunks = None
         if isinstance(array, zarr.Array):
+            self.chunks: tuple[int, ...] | None = tuple(
+                max(s, default=0) for s in array.read_chunk_sizes
+            )
             super().__init__(array)
             return
+        # AstypeView from h5py .astype() lacks chunks attribute
+        self.chunks = getattr(array, "chunks", None)
         self._array = array
         self.shape = self._array.shape
         self.dtype = self._array.dtype
