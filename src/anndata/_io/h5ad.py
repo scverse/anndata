@@ -205,7 +205,7 @@ def write_sparse_as_dense(
     for idx in idx_chunks_along_axis(value.shape, compressed_axis, 1000):
         chunk = value[idx]
         assert not isinstance(chunk, float)  # slicing never yields a scalar
-        dset[idx] = chunk.toarray()
+        dset[idx] = chunk.toarray()  # ty: ignore[missing-union-attribute]
     if real_key is not None:
         del f[real_key]
         f[real_key] = f[key]

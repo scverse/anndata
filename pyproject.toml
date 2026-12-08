@@ -282,51 +282,12 @@ expand_tables = [
     "tool.ruff.lint.flake8-tidy-imports.banned-api",
 ]
 
-[tool.mypy]
-mypy_path = [ "$MYPY_CONFIG_FILE_DIR/src" ]
-explicit_package_bases = true
-# enable these once everything is annotated (i.e. `tool.ruff.lint.extend-per-file-ignores` above is gone)
-# disallow_any_unimported = true
-# disallow_any_generics = true
-# disallow_untyped_defs = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-show_error_codes = true
-
-# Installed, but shipping no `py.typed` marker:
-# infer types from their source instead of falling back to `Any`.
-[[tool.mypy.overrides]]
-module = [
-    "awkward.*",
-    "h5py.*",
-    "joblib.*",
-    "numcodecs.*",
-    "pyarrow.*",
-    "sklearn.*",
-]
-follow_untyped_imports = true
-
-# scanpy’s `type` aliases contain `AdRef[AnnData]`, which mypy checks before resolving descriptors like `AnnData.obsm`,
-# so it wrongly concludes `AnnData` isn’t `AnnDataLikeMetadataOnly`, and that sticks for the whole run.
-# Remove once https://github.com/python/mypy/issues/22549 is fixed.
-[[tool.mypy.overrides]]
-module = [ "scanpy.*" ]
-ignore_missing_imports = true
-follow_imports = "skip"
-
-# Dependencies that ship no type information (absent or `Incomplete` annotations).
-[[tool.mypy.overrides]]
-module = [
-    "array_api_compat.*",
-    "jax.*",
-    "loompy.*",
-    "memory_profiler",
-    "pooch",
-    "sphinx.*",
-    "torch.*",
-    "zappy.*",
-]
-ignore_missing_imports = true
+[tool.ty]
+src.exclude = [ "**/*.ipynb" ]
+# Optional dependencies that are not installed in the type checking environment.
+analysis.allowed-unresolved-imports = [ "jax.**", "loompy.**", "memory_profiler", "torch.**", "zappy.**" ]
+# Diagnostics in functions without annotations, which ty has no option to skip: annotate them and regenerate.
+baseline = "ty-baseline.json"
 
 [tool.pytest]
 addopts = [

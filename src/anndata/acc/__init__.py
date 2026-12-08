@@ -279,7 +279,7 @@ class RefAcc[R: AdRef, I: Hashable, D: AnnDataLikeMetadataOnly, E = object, V = 
             Subclasses define which indices are valid.
         """
         idx = self.process_idx(idx)
-        return self.ref_class(self, idx)
+        return self.ref_class(self, idx)  # ty: ignore[invalid-argument-type]
 
     @abc.abstractmethod
     def dims(self, idx: I, /) -> Axes:
@@ -349,7 +349,7 @@ class RefAcc[R: AdRef, I: Hashable, D: AnnDataLikeMetadataOnly, E = object, V = 
         if isinstance(a, CSMatrix | CSArray | CupySparseMatrix | ArrayView):
             a = a.toarray()
         if isinstance(a, SupportsArrayApiBase):
-            return a.__array_namespace__().reshape(a, (-1,))  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+            return a.__array_namespace__().reshape(a, (-1,))  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         return a.ravel()
 
 
@@ -381,7 +381,7 @@ class LayerAcc[R: AdRef[Idx2D, AnnDataLike]](
             return [self[i] for i in _expand_idx2d_list(idx)]
         return super().__getitem__(idx)
 
-    def dims(self, idx: Idx2D, /) -> set[Literal["obs", "var"]]:
+    def dims(self, idx: Idx2D, /) -> set[Literal["obs", "var"]]:  # ty: ignore[invalid-type-form]
         if not isinstance(idx, tuple):
             msg = f"Unsupported index {idx!r} is not a tuple. Did you mean `{self}[{idx!r}, :]`?"
             raise TypeError(msg)
@@ -722,7 +722,7 @@ class MultiAcc[R: AdRef[int, AnnDataLikeMetadataOnly]](
         self, i: SupportsIndex | tuple[slice, SupportsIndex] | IdxMultiList, /
     ) -> R | list[R]:
         # TODO: add docstring once sphinx-autodoc-typehints can render `pd.Index[int]` in `IdxMultiList`
-        if _is_t_list(idx := _drop_multi_slice(i), SupportsIndex):  # type: ignore[type-abstract] # https://github.com/python/mypy/issues/4717
+        if _is_t_list(idx := _drop_multi_slice(i), SupportsIndex):
             return [self[j] for j in idx]
         return super().__getitem__(idx)
 
@@ -907,13 +907,13 @@ class GraphAcc[R: AdRef[Idx2D, AnnDataLikeMetadataOnly]](
         # a scalar index makes scipy return a 1D COO array, which cannot be flattened
         match idx:
             case str() as i, slice() as j:
-                sub = full[np.array([index.get_loc(i)]), j]
+                sub = full[np.array([index.get_loc(i)]), j]  # ty: ignore[invalid-argument-type]
             case SupportsIndex() as i, slice() as j:
-                sub = full[np.array([i]), j]
+                sub = full[np.array([i]), j]  # ty: ignore[invalid-argument-type]
             case slice() as i, str() as j:
-                sub = full[i, np.array([index.get_loc(j)])]
+                sub = full[i, np.array([index.get_loc(j)])]  # ty: ignore[invalid-argument-type]
             case slice() as i, SupportsIndex() as j:
-                sub = full[i, np.array([j])]
+                sub = full[i, np.array([j])]  # ty: ignore[invalid-argument-type]
             case slice() as i, slice() as j:
                 sub = full[i, j]
             case _:  # pragma: no cover
@@ -1012,7 +1012,7 @@ class ItemAcc[R: AdRef](ScopeAcc[R, AnnDataLikeMetadataOnly]):
     path: tuple[str, ...]
     """Keys leading to the item, e.g. `A.uns['a']['b'].path == ('a', 'b')`."""
 
-    def __getitem__(self, k: str, /) -> Self:  # type: ignore[override]  # descends instead of creating refs
+    def __getitem__(self, k: str, /) -> Self:  # ty: ignore[incompatible-method-override]  # descends instead of creating refs
         """Get an accessor for an item nested in this one, e.g. `A.uns['a']['b']`.
 
         Parameters
@@ -1448,7 +1448,7 @@ _checks: dict[type[SupportsIndex | str], Callable[..., bool]] = {
 
 def _is_t_list[T: (SupportsIndex, str)](
     idx: object, cls: type[T], /
-) -> TypeGuard[list[T] | pd.Index[T]]:  # type: ignore[type-var] # pandas wants int | np.dtype[np.generic], this is an error even when using np.integer instead of SupportsIndex
+) -> TypeGuard[list[T] | pd.Index[T]]:  # ty: ignore[invalid-type-arguments] # pandas wants int | np.dtype[np.generic], this is an error even when using np.integer instead of SupportsIndex
     if isinstance(idx, pd.Index) and (
         _checks[cls](idx.dtype)
         if not isinstance(cls, UnionType)
@@ -1470,7 +1470,7 @@ def _drop_multi_slice(i: object, /) -> object:
 
 def _is_idx2d_list(idx: Idx2D | Idx2DList) -> TypeGuard[Idx2DList]:
     """Check if a 2D index contains a list in one of its dimensions."""
-    return any(_is_t_list(i, str | SupportsIndex) for i in idx)  # type:ignore[arg-type] # same as https://github.com/python/mypy/issues/4717, mypy doesn't like type[X] where X is an ABC
+    return any(_is_t_list(i, str | SupportsIndex) for i in idx)  # ty: ignore[invalid-argument-type]
 
 
 def _expand_idx2d_list(idx: Idx2DList) -> list[Idx2D]:

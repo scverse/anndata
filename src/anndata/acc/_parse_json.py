@@ -54,7 +54,7 @@ def _cast[R: AdRef](
         case ["AD"] if isinstance(target, ItemAcc):
             return target.AD
         case ["AD", [*inner]] if isinstance(target, ItemAcc):
-            return _parse_json(target.AD, inner)
+            return _parse_json(target.AD, inner)  # ty: ignore[invalid-argument-type]
     msg = f"Cannot cast {target!r} with {list(cast)!r}"
     raise ValueError(msg)
 

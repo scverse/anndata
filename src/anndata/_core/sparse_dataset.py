@@ -157,8 +157,8 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         dtype: np.dtype | None = None,
     ) -> SparseMatrixType:
         """Create an in-memory matrix of :attr:`memory_format` from buffers or a shape."""
-        # `memory_format` and the buffers’ backend both follow `is_gpu()`, which mypy can’t see
-        return self.memory_format(arg1, shape=shape, dtype=dtype)  # type: ignore[arg-type]
+        # `memory_format` and the buffers’ backend both follow `is_gpu()`, which ty can’t see
+        return self.memory_format(arg1, shape=shape, dtype=dtype)  # ty: ignore[no-matching-overload]
 
     @property
     def np_module(self) -> ModuleType:
@@ -299,7 +299,7 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         )
         key = self._gen_maj_min_tuple(major_index, minor_index)
         # The stubs can’t type an unknown index. `minor_index` is a slice, so this is a matrix.
-        return self._construct(vectors, shape=self.shape)[key]  # type: ignore[index,return-value]
+        return self._construct(vectors, shape=self.shape)[key]  # ty: ignore[invalid-argument-type]
 
     @_get.register
     def _get_intXslice(self, major_index: int, minor_index: slice) -> SparseMatrixType:
@@ -529,7 +529,7 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
             raise ValueError(msg)
         [indptr_offset] = _group_array(self.group, "indices").shape
         if _group_array(self.group, "indptr").dtype == np.int32:
-            new_nnz = indptr_offset + sparse_matrix.indices.shape[0]
+            new_nnz = indptr_offset + sparse_matrix.indices.shape[0]  # ty: ignore[missing-union-attribute]
             if new_nnz >= np.iinfo(np.int32).max:
                 msg = (
                     "This array was written with a 32 bit intptr, but is now large "
@@ -559,28 +559,28 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
         # data
         data = _group_array(self.group, "data")
         orig_data_size = data.shape[0]
-        data.resize((orig_data_size + sparse_matrix.data.shape[0],))
+        data.resize((orig_data_size + sparse_matrix.data.shape[0],))  # ty: ignore[missing-union-attribute]
         # see https://github.com/zarr-developers/zarr-python/discussions/2712 for why we need to read first
-        append_data = sparse_matrix.data
-        append_indices = sparse_matrix.indices
-        if isinstance(sparse_matrix.data, zarr.Array):
+        append_data = sparse_matrix.data  # ty: ignore[missing-union-attribute]
+        append_indices = sparse_matrix.indices  # ty: ignore[missing-union-attribute]
+        if isinstance(sparse_matrix.data, zarr.Array):  # ty: ignore[missing-union-attribute]
             data[orig_data_size:] = append_data[...]
         else:
             data[orig_data_size:] = append_data
         # indptr
         indptr = _group_array(self.group, "indptr")
         orig_data_size = indptr.shape[0]
-        indptr.resize((orig_data_size + sparse_matrix.indptr.shape[0] - 1,))
+        indptr.resize((orig_data_size + sparse_matrix.indptr.shape[0] - 1,))  # ty: ignore[missing-union-attribute]
         indptr[orig_data_size:] = (
-            sparse_matrix.indptr[1:].astype(np.int64) + indptr_offset
+            sparse_matrix.indptr[1:].astype(np.int64) + indptr_offset  # ty: ignore[missing-union-attribute]
         )
 
         # indices
-        if isinstance(sparse_matrix.data, zarr.Array):
+        if isinstance(sparse_matrix.data, zarr.Array):  # ty: ignore[missing-union-attribute]
             append_indices = append_indices[...]
         indices = _group_array(self.group, "indices")
         orig_data_size = indices.shape[0]
-        indices.resize((orig_data_size + sparse_matrix.indices.shape[0],))
+        indices.resize((orig_data_size + sparse_matrix.indices.shape[0],))  # ty: ignore[missing-union-attribute]
         indices[orig_data_size:] = append_indices
 
         # Clear cached property
@@ -619,7 +619,7 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
             format=self.format,
             data=self._data,
             indices=self._indices,
-            indptr=self._indptr,
+            indptr=self._indptr,  # ty: ignore[invalid-argument-type]
             shape=self.shape,
         )
         return mtx
@@ -629,7 +629,7 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
             format=self.format,
             data=self._data,
             indices=self._indices,
-            indptr=self._indptr,
+            indptr=self._indptr,  # ty: ignore[invalid-argument-type]
             shape=self.shape,
         )
         return backed_class._construct(

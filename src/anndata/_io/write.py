@@ -67,7 +67,7 @@ def write_csvs(
             filename = dir_uns
         filename /= f"{key}.csv"
         df = value
-        if not isinstance(value, pd.DataFrame):
+        if not isinstance(df, pd.DataFrame):
             value = np.array(value)
             if np.ndim(value) == 0:
                 value = value[None]
@@ -86,7 +86,7 @@ def write_csvs(
 
 
 @deprecated(
-    Deprecation(
+    Deprecation(  # ty: ignore[invalid-argument-type]
         "0.13",
         "Deprecated in favor of other formats, e.g. `write_h5ad`. "
         "Loom isn’t well-maintained and supports only a subset of anndata features.",

@@ -576,8 +576,8 @@ def test_slicing_pd(cls: Callable[[pd.Series], Index1D]):
     )
     df = pd.DataFrame(dict(a=["1", "2", "2"]))
     df1 = pd.DataFrame(dict(b=["1", "2"]))
-    assert adata[cls(df["a"]) == "2"].X.tolist() == [[3, 4], [5, 6]]  # type: ignore[union-attr]
-    assert adata[:, cls(df1["b"]) == "2"].X.tolist() == [[2], [4], [6]]  # type: ignore[union-attr]
+    assert adata[cls(df["a"]) == "2"].X.tolist() == [[3, 4], [5, 6]]  # ty: ignore[missing-union-attribute]
+    assert adata[:, cls(df1["b"]) == "2"].X.tolist() == [[2], [4], [6]]  # ty: ignore[missing-union-attribute]
 
 
 def test_strings_to_categoricals() -> None:
@@ -706,7 +706,7 @@ def test_rename_categories() -> None:
         adata.rename_categories("cat_anno", new_categories)
 
     assert list(adata.obs["cat_anno"].cat.categories) == new_categories
-    assert list(adata.uns["tool"]["cat_array"].dtype.names) == new_categories
+    assert adata.uns["tool"]["cat_array"].dtype.names == tuple(new_categories)
 
 
 def test_pickle() -> None:
@@ -903,7 +903,7 @@ def test_create_adata_from_single_axis_elem(
     )
     kwargs: dict[str, Any] = {f"{axis}{elem_type}": d}
     in_memory = AnnData(**kwargs)
-    assert in_memory.shape == (10, 0) if axis == "obs" else (0, 10)
+    assert in_memory.shape == ((10, 0) if axis == "obs" else (0, 10))
     in_memory.write_h5ad(tmp_path / "adata.h5ad")
     from_disk = ad.read_h5ad(tmp_path / "adata.h5ad")
     assert_equal(from_disk, in_memory)
@@ -928,7 +928,10 @@ def test_transpose_errors_with_backed_arrays(
     else:
         raw_array = elem
 
-    adata = AnnData(**({"X": raw_array} if in_x else {"layers": {"test": raw_array}}))
+    kwargs: dict[str, Any] = (
+        {"X": raw_array} if in_x else {"layers": {"test": raw_array}}
+    )
+    adata = AnnData(**kwargs)
 
     with pytest.raises(ValueError, match=r"Cannot transpose anndata object"):
         adata.transpose()
@@ -938,7 +941,7 @@ def test_transpose_errors_with_backed_arrays(
 
 
 def test_protocol_compatibility(adata: AnnData) -> None:
-    # annotated assignments are checked by mypy, the asserts at runtime
+    # annotated assignments are checked by ty, the asserts at runtime
     a: AnnDataLike = adata
     assert isinstance(a, AnnDataLike)
     m: AnnDataLikeMetadataOnly = adata

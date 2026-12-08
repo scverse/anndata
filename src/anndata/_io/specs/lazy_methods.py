@@ -96,7 +96,7 @@ def make_dask_chunk(
         raise ValueError(msg)
     # We need to open the file in each task since `dask` cannot share h5py objects when using `dask.distributed`
     # https://github.com/scverse/anndata/issues/1105
-    with maybe_open_h5(path_or_sparse_dataset, elem_name) as f:
+    with maybe_open_h5(path_or_sparse_dataset, elem_name) as f:  # ty: ignore[invalid-argument-type]
         return _compute_chunk(f, block_info)
 
 
@@ -127,7 +127,7 @@ def _compute_chunk(
 @singledispatch
 def get_chunksize(obj: object) -> tuple[int, ...]:
     if hasattr(obj, "chunks"):
-        return obj.chunks
+        return obj.chunks  # ty: ignore[invalid-explicit-return]
     msg = "object of type {type(obj)} has no recognized chunks"
     raise ValueError(msg)
 
@@ -273,6 +273,8 @@ def _gen_xarray_dict_iterator_from_elems(
     dim_name: str,
     index: pd.Index,
 ) -> Generator[tuple[str, XVariable]]:
+    from xarray.core.indexing import LazilyIndexedArray
+
     from anndata.experimental.backed._lazy_arrays import CategoricalArray, MaskedArray
 
     from ...compat import xarray as xr
@@ -283,7 +285,7 @@ def _gen_xarray_dict_iterator_from_elems(
         elif isinstance(v, CategoricalArray | MaskedArray) and k != dim_name:
             variable = xr.Variable(
                 [dim_name],
-                data=xr.core.indexing.LazilyIndexedArray(v),
+                data=LazilyIndexedArray(v),
                 attrs={
                     "base_path_or_zarr_group": v.base_path_or_zarr_group,
                     "elem_name": v.elem_name,
@@ -392,8 +394,8 @@ def read_categorical(
     elem_name = get_elem_name(elem)
     attrs: Mapping[str, Any] = elem.attrs
     return CategoricalArray(
-        codes=elem["codes"],
-        categories=elem["categories"],
+        codes=elem["codes"],  # ty: ignore[invalid-argument-type]
+        categories=elem["categories"],  # ty: ignore[invalid-argument-type]
         ordered=attrs["ordered"],
         base_path_or_zarr_group=base_path_or_zarr_group,
         elem_name=elem_name,
@@ -425,8 +427,8 @@ def read_nullable(
     else:
         values = elem["values"]
     return MaskedArray(
-        values=values,
-        mask=elem["mask"],
+        values=values,  # ty: ignore[invalid-argument-type]
+        mask=elem["mask"],  # ty: ignore[invalid-argument-type]
         dtype_str=encoding_type,
         base_path_or_zarr_group=base_path_or_zarr_group,
         elem_name=elem_name,

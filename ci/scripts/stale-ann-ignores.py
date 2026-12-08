@@ -23,7 +23,7 @@ TABLE = "tool.ruff.lint.extend-per-file-ignores"
 def main() -> int:
     ignores: dict[str, list[str]] = tomllib.loads((ROOT / "pyproject.toml").read_text())
     for key in TABLE.split("."):
-        ignores = ignores[key]  # type: ignore[assignment]  # nested tables
+        ignores = ignores[key]  # ty: ignore[invalid-assignment]  # nested tables
 
     # which of the listed codes each file actually violates, without the table applied.
     # `--config` overrides can only add to the table, so skip the config file entirely

@@ -145,7 +145,7 @@ def _to_df_dataset2d(
 def _to_df_sparse(
     obj: CSMatrix | CSArray, index: Axes | None = None, columns: Axes | None = None
 ) -> pd.DataFrame:
-    df: pd.DataFrame = pd.DataFrame.sparse.from_spmatrix(  # type: ignore[attr-defined]
+    df: pd.DataFrame = pd.DataFrame.sparse.from_spmatrix(
         obj, index=index, columns=columns
     )
     return df.astype({

@@ -48,6 +48,7 @@ if TYPE_CHECKING:
         Sequence,
     )
     from pathlib import Path
+    from typing import Any
 
     import zarr
     from numpy.typing import NDArray
@@ -288,12 +289,12 @@ def unify_dtypes[T: (pd.DataFrame, Dataset2D)](dfs: Iterable[T]) -> list[T]:
         is not None
     }
 
-    dfs = [df.copy(deep=False) for df in dfs]
+    dfs = [df.copy(deep=False) for df in dfs]  # ty: ignore[invalid-assignment]
     for df in dfs:
         for col, dtype in new_dtypes.items():
             if col in df:
-                df[col] = df[col].astype(dtype)
-    return dfs
+                df[col] = df[col].astype(dtype)  # ty: ignore[invalid-assignment]
+    return dfs  # ty: ignore[invalid-explicit-return]
 
 
 def try_unifying_dtype(
@@ -524,7 +525,7 @@ def resolve_merge_strategy(
     strategy: str | Callable[[Collection[Mapping]], Mapping] | None,
 ) -> Callable[[Collection[Mapping]], Mapping]:
     if callable(strategy):
-        return strategy
+        return strategy  # ty: ignore[invalid-explicit-return]
     return MERGE_STRATEGIES[strategy]
 
 
@@ -673,7 +674,7 @@ class Reindexer:
             shape = list(el.shape)
             shape[axis] = len(self.new_idx)
             # cupy rejects non-numeric fill values at runtime
-            return cp.broadcast_to(cp.asarray(fill_value), tuple(shape))  # type: ignore[arg-type]
+            return cp.broadcast_to(cp.asarray(fill_value), tuple(shape))  # ty: ignore[invalid-argument-type]
 
         old_idx_tuple = make_slice(self.old_pos, axis, len(el.shape))
         new_idx_tuple = make_slice(self.new_pos, axis, len(el.shape))
@@ -681,7 +682,7 @@ class Reindexer:
         out_shape = list(el.shape)
         out_shape[axis] = len(self.new_idx)
 
-        out = cp.full(tuple(out_shape), fill_value)  # type: ignore[arg-type]  # see above
+        out = cp.full(tuple(out_shape), fill_value)  # ty: ignore[no-matching-overload]  # see above
         out[new_idx_tuple] = el[old_idx_tuple]
 
         return out
@@ -705,19 +706,19 @@ class Reindexer:
             # convert fill_value to the same type as el - to keep everything in the same dtype
             # fv = xp.asarray(fill_value, dtype=getattr(el, "dtype", None))
             # array API implementations reject non-numeric fill values at runtime
-            fv = xp.asarray(fill_value)  # type: ignore[arg-type]
+            fv = xp.asarray(fill_value)  # ty: ignore[invalid-argument-type]
             return xp.broadcast_to(fv, tuple(shape))
         # marking which positions are missing, so we could use fill_value
         missing_mask = indexer == -1
         safe_indexer = xp.where(missing_mask, 0, indexer)
-        taken = xp.take(el, safe_indexer, axis=axis)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+        taken = xp.take(el, safe_indexer, axis=axis)  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         # Expand mask so we can apply xp.where along the right axis
         mask_shape = [1] * taken.ndim
         mask_shape[axis] = -1
         mask = xp.reshape(missing_mask, tuple(mask_shape))
         if not xp.any(missing_mask):
             return taken
-        fv = xp.asarray(fill_value)  # type: ignore[arg-type]  # see above
+        fv = xp.asarray(fill_value)  # ty: ignore[invalid-argument-type]  # see above
         return xp.where(mask, fv, taken)
 
     def _apply_to_sparse[M: (CSMatrix, CSArray, CupyCSMatrix)](  # noqa: PLR0912
@@ -778,12 +779,12 @@ class Reindexer:
             ones = np.ones(len(self.new_pos), dtype=idxmtx_dtype)
             old_new = (np.asarray(self.old_pos), np.asarray(self.new_pos))
         shape_old_new = (len(self.old_idx), len(self.new_idx))
-        idxmtx = coo_cls(
+        idxmtx = coo_cls(  # ty: ignore[no-matching-overload]
             (ones, old_new if axis == 1 else old_new[::-1]),
             shape=shape_old_new if axis == 1 else shape_old_new[::-1],
             dtype=idxmtx_dtype,
         )
-        product = el @ idxmtx if axis == 1 else idxmtx @ el
+        product = el @ idxmtx if axis == 1 else idxmtx @ el  # ty: ignore[unsupported-operator]
 
         if len(to_fill) > 0:
             # CSC/CSR can efficiently set whole columns/rows
@@ -992,8 +993,8 @@ def inner_concat_aligned_mapping(
     *,
     reindexers=None,
     index=None,
-    axis=0,
-    concat_axis=None,
+    axis: Literal[0, 1] = 0,
+    concat_axis: Literal[0, 1] | None = None,
     force_lazy: bool = False,
 ):
     if concat_axis is None:
@@ -1004,7 +1005,9 @@ def inner_concat_aligned_mapping(
         els = [m[k] for m in mappings]
         if reindexers is None:
             cur_reindexers = gen_inner_reindexers(
-                els, new_index=index, axis=concat_axis
+                els,
+                new_index=index,
+                axis=concat_axis,
             )
         else:
             cur_reindexers = reindexers
@@ -1124,7 +1127,7 @@ def missing_element(
         msg = "Cannot generate missing elements when there are multiple array backends supported including at least one that is array api compatible."
         raise ValueError(msg)
     xp = next(iter(non_numpy_array_apis)) if len(non_numpy_array_apis) == 1 else np
-    return xp.zeros(shape, dtype=bool)
+    return xp.zeros(shape, dtype=bool)  # ty: ignore[invalid-explicit-return]
 
 
 def outer_concat_aligned_mapping(
@@ -1132,8 +1135,8 @@ def outer_concat_aligned_mapping(
     *,
     reindexers=None,
     index=None,
-    axis=0,
-    concat_axis=None,
+    axis: Literal[0, 1] = 0,
+    concat_axis: Literal[0, 1] | None = None,
     fill_value=None,
     force_lazy: bool = False,
 ):
@@ -1146,7 +1149,10 @@ def outer_concat_aligned_mapping(
         els = [m.get(k, MissingVal) for m in mappings]
         if reindexers is None:
             cur_reindexers = gen_outer_reindexers(
-                els, ns, new_index=index, axis=concat_axis
+                els,
+                ns,
+                new_index=index,  # ty: ignore[invalid-argument-type]
+                axis=concat_axis,
             )
         else:
             cur_reindexers = reindexers
@@ -1298,6 +1304,7 @@ def make_dask_col_from_extension_dtype(
     A :class:`dask.Array`: representation of the column.
     """
     import dask.array as da
+    from xarray.core.indexing import LazilyIndexedArray
 
     from anndata._io.specs.lazy_methods import (
         compute_chunk_layout_for_axis_size,
@@ -1328,9 +1335,7 @@ def make_dask_col_from_extension_dtype(
             # reopening is important to get around h5py's unserializable lock in processes
             with maybe_open_h5(base_path_or_zarr_group, elem_name) as f:
                 v = read_elem_lazy(f)
-                variable = xr.Variable(
-                    data=xr.core.indexing.LazilyIndexedArray(v), dims=dims
-                )
+                variable = xr.Variable(data=LazilyIndexedArray(v), dims=dims)
                 idx = tuple(
                     slice(start, stop)
                     for start, stop in block_info[None]["array-location"]
@@ -1727,7 +1732,7 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
                 "Only specify this once."
             )
             raise TypeError(msg)
-        keys, adatas = list(adatas.keys()), list(adatas.values())
+        keys, adatas = list(adatas.keys()), list(adatas.values())  # ty: ignore[invalid-assignment]
     else:
         adatas = list(adatas)
 
@@ -1752,7 +1757,7 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
     # Label column
     label_col = pd.Categorical.from_codes(
         np.repeat(np.arange(len(adatas)), [a.shape[axis] for a in adatas]),
-        categories=pd.Index(keys),
+        categories=pd.Index(keys),  # ty: ignore[no-matching-overload]
     )
 
     # Combining indexes
@@ -1898,7 +1903,7 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
             "not concatenating `.raw` attributes."
         )
         warn(msg, UserWarning)
-    return AnnData(**{
+    kwargs: dict[str, Any] = {
         "layers": layers,
         axis_name: concat_annot,
         alt_axis_name: alt_annot,
@@ -1908,4 +1913,5 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
         f"{alt_axis_name}p": alt_pairwise,
         "uns": uns,
         "raw": raw,
-    })
+    }
+    return AnnData(**kwargs)

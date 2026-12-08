@@ -285,7 +285,7 @@ def test_readwrite_kitchensink(
         assert isinstance(adata_src.raw.X, type(adata.raw.X) | DaskArray)
     assert isinstance(
         adata_src.uns["uns4"]["c"], type(adata.uns["uns4"]["c"]) | DaskArray
-    )
+    )  # ty: ignore[invalid-argument-type]
     if not used_jax:
         assert isinstance(adata_src.varm, type(adata.varm) | DaskArray)
 

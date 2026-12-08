@@ -10,7 +10,7 @@ repos:
     rev: v2.6.9
     hooks:
       - id: biome-format
-        exclude: ^\.cruft\.json$ # inconsistent indentation with cruft - file never to be modified manually.
+        exclude: ^(\.cruft|ty-baseline)\.json$ # generated with their own indentation - files never to be modified manually.
         groups: [format]
   - repo: https://github.com/jolars/panache-pre-commit
     rev: v3.19.0
@@ -37,8 +37,8 @@ repos:
         groups: [format]
   - repo: local
     hooks:
-      - id: mypy
-        name: mypy
+      - id: ty
+        name: ty
         entry: hatch check types
         language: system
         types: [python]

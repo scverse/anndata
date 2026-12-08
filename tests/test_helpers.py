@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from string import ascii_letters
 
 import numpy as np
@@ -335,7 +336,7 @@ def test_gen_adata_jax_backend() -> None:
     assert jnp is not None
     adata = gen_adata(
         (5, 5),
-        X_type=lambda x: jnp.asarray(x, dtype=jnp.float32),
+        X_type=partial(jnp.asarray, dtype=jnp.float32),
     )
 
     assert isinstance(adata.X, jnp.ndarray | type(jnp.ones(1)))  # jax.Array
@@ -348,7 +349,7 @@ def test_gen_adata_jax_subfield_assignment(subtests: pytest.Subtests) -> None:
     assert jnp is not None
     adata = gen_adata(
         (5, 5),
-        X_type=lambda x: jnp.asarray(x, dtype=jnp.float32),
+        X_type=partial(jnp.asarray, dtype=jnp.float32),
     )
     assert isinstance(adata.X, jnp.ndarray | type(jnp.ones(1)))  # jax.Array
 

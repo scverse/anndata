@@ -179,22 +179,22 @@ def _from_array(
         indexer = (
             np.asarray(indexer).reshape(-1)
             if isinstance(indexer, np.matrix)
-            else xp.reshape(indexer, (-1,))  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
-        )
+            else xp.reshape(indexer, (-1,))  # ty: ignore[invalid-argument-type, no-matching-overload]  # https://github.com/data-apis/array-api-compat/issues/485
+        )  # ty: ignore[invalid-assignment]
     # https://github.com/numpy/numpy/issues/27545
     is_numpy_string = indexer.dtype == np.dtypes.StringDType()
     # MultiIndex objects are not turned into arrays in _normalize_index, so handle them explicitly
     if not is_numpy_string or is_pandas_idx(indexer):
         # if it is a float array or something along those lines, convert it to integers
         if XArrayDtype.Float(indexer):
-            indexer_int = xp.astype(indexer, xp.int64)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
-            if xp.any((indexer - indexer_int) != 0):  # type: ignore[operator]  # https://github.com/data-apis/array-api-compat/issues/485
+            indexer_int = xp.astype(indexer, xp.int64)  # ty: ignore[invalid-argument-type, no-matching-overload]  # https://github.com/data-apis/array-api-compat/issues/485
+            if xp.any((indexer - indexer_int) != 0):  # ty: ignore[unsupported-operator]  # https://github.com/data-apis/array-api-compat/issues/485
                 msg = f"Indexer {indexer!r} has floating point values."
                 raise IndexError(msg)
             return indexer_int
         if XArrayDtype.SignedInt(indexer) or XArrayDtype.UnsignedInt(indexer):
             # Might not work for range indexes
-            return np.asarray(indexer) if is_pandas_idx(indexer) else indexer
+            return np.asarray(indexer) if is_pandas_idx(indexer) else indexer  # ty: ignore[invalid-explicit-return]
         if XArrayDtype.Bool(indexer):
             if indexer.shape != index.shape:
                 msg = (
@@ -203,7 +203,7 @@ def _from_array(
                     f"AnnData index has shape {index.shape}."
                 )
                 raise IndexError(msg)
-            return np.asarray(indexer) if is_pandas_idx(indexer) else indexer
+            return np.asarray(indexer) if is_pandas_idx(indexer) else indexer  # ty: ignore[invalid-explicit-return]
         if not isinstance(indexer, np.ndarray) and has_xp_base(indexer):
             msg = f"indexer is array-api compatible but has unsupported dtype: {indexer.dtype}"
             raise ValueError(msg)
@@ -218,14 +218,14 @@ def _from_array(
         )
     )
     positions = index.get_indexer(names)
-    if xp.any(positions < 0):  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+    if xp.any(positions < 0):  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         not_found = names[positions < 0]
         msg = (
             f"Values {list(not_found)}, from {list(names)}, "
             "are not valid obs/ var names or indices."
         )
         raise KeyError(msg)
-    return positions  # np.ndarray[int]
+    return positions  # np.ndarray[int]  # ty: ignore[invalid-explicit-return]
 
 
 def _normalize_index(
@@ -367,8 +367,8 @@ def array_api_ix(*args: SupportsArrayApiBase) -> tuple[SupportsArrayApiBase, ...
             msg = "Cross index must be 1 dimensional"
             raise ValueError(msg)
         if xp.isdtype(new.dtype, "bool"):
-            (new,) = xp.nonzero(new)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
-        new = xp.reshape(new, (1,) * k + (-1,) + (1,) * (n_dims - k - 1))  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+            (new,) = xp.nonzero(new)  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
+        new = xp.reshape(new, (1,) * k + (-1,) + (1,) * (n_dims - k - 1))  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         out.append(new)
     return tuple(out)
 
@@ -417,7 +417,7 @@ def _subset_dispatch(
     # Select as combination of indexes, not coordinates
     # Correcting for indexing behaviour of np.ndarray
     if all(isinstance(x, Iterable) for x in numpy_idx):
-        return a[np.ix_(*numpy_idx)]
+        return a[np.ix_(*numpy_idx)]  # ty: ignore[no-matching-overload]
     return a[numpy_idx]
 
 
@@ -499,7 +499,7 @@ def _subset_dataset2d(ds: Dataset2D, subset_idx: NumpySubsetIdx) -> Dataset2D:
 @_ensure_numpy_idx
 def _subset_awkarray(a: AwkArray, subset_idx: NumpySubsetIdx) -> AwkArray:
     if all(isinstance(x, Iterable) for x in subset_idx):
-        return a[np.ix_(*subset_idx)]
+        return a[np.ix_(*subset_idx)]  # ty: ignore[no-matching-overload]
     return a[subset_idx]
 
 

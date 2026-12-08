@@ -75,7 +75,7 @@ def _copy_array(
         return a.copy()
     if isinstance(a, SupportsArrayApiBase):
         # the array API standard has no `.copy()`, e.g. `torch.Tensor` lacks it
-        return a.__array_namespace__().asarray(a, copy=True)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+        return a.__array_namespace__().asarray(a, copy=True)  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
     return a.copy()
 
 
@@ -191,7 +191,7 @@ class AlignedMappingBase[
         """Returns a subset copy-on-write view of the object."""
         return self._view_class(self, parent, subset_idx)
 
-    @deprecated(Deprecation("0.10.2", deprecation_msg("as_dict", "dict(obj)")))
+    @deprecated(Deprecation("0.10.2", deprecation_msg("as_dict", "dict(obj)")))  # ty: ignore[invalid-argument-type]
     def as_dict(self) -> dict[K, V]:
         return dict(self)
 
@@ -596,7 +596,7 @@ class AlignedMappingProperty[A: AlignedActual, V: AlignedView, K: (str, str | No
         fake.__annotations__ = {"return": self.cls._actual_class | self.cls._view_class}
         property.__init__(self, fake)
 
-    def __set_name__(self, owner: AnnData, name: str) -> None:
+    def __set_name__(self, owner: AnnData, name: str) -> None:  # ty: ignore[incompatible-method-override]
         self.name = name
 
     @overload
@@ -651,7 +651,7 @@ class AlignedMappingProperty[A: AlignedActual, V: AlignedView, K: (str, str | No
                     "to drop it and silence this warning.",
                     FutureWarning,
                 )
-                value = {**value, None: x}
+                value = {**value, None: x}  # ty: ignore[invalid-assignment]
         setattr(obj, f"_{self.name}", value)
 
     def __delete__(self, obj: AnnData) -> None:

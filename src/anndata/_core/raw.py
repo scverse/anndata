@@ -163,16 +163,16 @@ class Raw:
                 # `RefAcc.get` has no official `Raw` support, but works for the accessors it has
                 return index.acc.get(self, index.idx)
             case (AnnData() as parent, idx):
-                return self._getitem(idx, parent=parent)
+                return self._getitem(idx, parent=parent)  # ty: ignore[invalid-argument-type]
             case _:
-                return self._getitem(index)
+                return self._getitem(index)  # ty: ignore[invalid-argument-type]
 
     def _getitem(
         self, index: _Index[IndexManager], *, parent: AnnData | None = None
     ) -> Raw:
         """Like `__getitem__`, but also accepts `IndexManager` objects stored by views."""
         oidx, vidx = self._normalize_indices(index)
-        adata = self._adata._getitem(oidx) if parent is None else parent
+        adata = self._adata._getitem(oidx) if parent is None else parent  # ty: ignore[invalid-argument-type]
 
         # To preserve two dimensional shape
         if isinstance(vidx, int | np.integer):
@@ -260,7 +260,7 @@ class Raw:
             return np.ravel(a)
         if isinstance(a, SupportsArrayApiBase):
             # the array API standard has no `ravel`, and we stay in the namespace
-            return a.__array_namespace__().reshape(a, (-1,))  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+            return a.__array_namespace__().reshape(a, (-1,))  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         return np.ravel(asarray(a))
 
 

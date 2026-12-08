@@ -965,7 +965,7 @@ class AnnData:  # noqa: PLW1641
     """
 
     @deprecated(
-        Deprecation(
+        Deprecation(  # ty: ignore[invalid-argument-type]
             "0.12.3",
             deprecation_msg(
                 *("obs_keys", "obs"),
@@ -975,10 +975,10 @@ class AnnData:  # noqa: PLW1641
     )
     def obs_keys(self) -> list[str]:
         """List keys of observation annotation :attr:`obs`."""
-        return list(self._obs.keys())
+        return list(self._obs.keys())  # ty: ignore[invalid-explicit-return]
 
     @deprecated(
-        Deprecation(
+        Deprecation(  # ty: ignore[invalid-argument-type]
             "0.12.3",
             deprecation_msg(
                 *("var_keys", "var"),
@@ -988,10 +988,10 @@ class AnnData:  # noqa: PLW1641
     )
     def var_keys(self) -> list[str]:
         """List keys of variable annotation :attr:`var`."""
-        return list(self._var.keys())
+        return list(self._var.keys())  # ty: ignore[invalid-explicit-return]
 
     @deprecated(
-        Deprecation(
+        Deprecation(  # ty: ignore[invalid-argument-type]
             "0.12.3",
             deprecation_msg(
                 *("obsm_keys", "obsm"),
@@ -1004,7 +1004,7 @@ class AnnData:  # noqa: PLW1641
         return list(self.obsm.keys())
 
     @deprecated(
-        Deprecation(
+        Deprecation(  # ty: ignore[invalid-argument-type]
             "0.12.3",
             deprecation_msg(
                 *("varm_keys", "varm"),
@@ -1017,7 +1017,7 @@ class AnnData:  # noqa: PLW1641
         return list(self.varm.keys())
 
     @deprecated(
-        Deprecation(
+        Deprecation(  # ty: ignore[invalid-argument-type]
             "0.13",
             deprecation_msg(
                 "uns_keys", "uns", "(e.g. `k in adata.uns` or `sorted(adata.uns)`)"
@@ -1214,7 +1214,7 @@ class AnnData:  # noqa: PLW1641
         pass  # this is handled automatically by the categorical arrays themselves i.e., they dedup upon access.
 
     @deprecated(
-        Deprecation(
+        Deprecation(  # ty: ignore[invalid-argument-type]
             "0.14",
             "Use `adata.obs[key] = adata.obs[key].cat.rename_categories(categories)` instead.",
         )
@@ -1417,7 +1417,7 @@ class AnnData:  # noqa: PLW1641
         return to_df(X, index=self.obs_names, columns=self.var_names)
 
     @deprecated(
-        Deprecation(
+        Deprecation(  # ty: ignore[invalid-argument-type]
             "0.13",
             deprecation_msg(
                 "obs_vector",
@@ -1448,7 +1448,7 @@ class AnnData:  # noqa: PLW1641
         return _get_vector_ambiguous(self, k, "obs", layer=layer)
 
     @deprecated(
-        Deprecation(
+        Deprecation(  # ty: ignore[invalid-argument-type]
             "0.13",
             deprecation_msg(
                 "var_vector",
@@ -1891,7 +1891,7 @@ class AnnData:  # noqa: PLW1641
         write_csvs(dirname, self, skip_data=skip_data, sep=sep)
 
     @deprecated(
-        Deprecation(
+        Deprecation(  # ty: ignore[invalid-argument-type]
             "0.13",
             "Deprecated in favor of other formats, e.g. `write_h5ad`. "
             "Loom isn’t well-maintained and supports only a subset of anndata features.",

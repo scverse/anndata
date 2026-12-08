@@ -240,7 +240,7 @@ class IORegistry[RI: (_ReadInternal, _ReadLazyInternal), R: (Read, ReadLazy)]:
         reader: Reader,
     ) -> R:
         if (src_type, spec) not in self.read:
-            raise IORegistryError._from_read_parts("read", self.read, src_type, spec)  # noqa: EM101
+            raise IORegistryError._from_read_parts("read", self.read, src_type, spec)  # noqa: EM101  # ty: ignore[invalid-argument-type]
         # the registry cannot express that `RI`’s `_reader` type matches `reader`’s
         internal: Callable[..., Any] = self.read[src_type, spec]
         return partial(internal, _reader=reader)
@@ -261,7 +261,7 @@ class IORegistry[RI: (_ReadInternal, _ReadLazyInternal), R: (Read, ReadLazy)]:
         if (src_type, spec) in self.read_partial:
             return self.read_partial[src_type, spec]
         name = "read_partial"
-        raise IORegistryError._from_read_parts(name, self.read_partial, src_type, spec)
+        raise IORegistryError._from_read_parts(name, self.read_partial, src_type, spec)  # ty: ignore[invalid-argument-type]
 
     def get_spec(
         self, elem: StorageType, compat: WriteFeatures = WriteCompat.DEFAULT.features
@@ -270,7 +270,7 @@ class IORegistry[RI: (_ReadInternal, _ReadLazyInternal), R: (Read, ReadLazy)]:
         if isinstance(elem, DaskArray):
             patterns.append((DaskArray, type(elem._meta)))
         elif hasattr(elem, "dtype"):
-            patterns.append((type(elem), elem.dtype.kind))
+            patterns.append((type(elem), elem.dtype.kind))  # ty: ignore[missing-attribute]
         for pattern in [*patterns, *_iter_patterns(elem)]:
             specs = self.write_specs.get(pattern, _ByFlags())
             if (spec := specs.select(compat)) is not None:

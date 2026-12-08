@@ -57,6 +57,7 @@ type Index1D = (
     | pd.Series  # bool, int, str
     | pd.Index
     | pd.api.extensions.ExtensionArray  # bool | int | str
+    | XDataArray  # bool | int | str
     | NDArray[np.str_]
     | np.matrix  # bool
     | CSMatrix  # bool

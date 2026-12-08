@@ -12,12 +12,14 @@ We use [prek][] to run the [pre-commit][] hooks that enforce code style, formatt
 Install it and run `prek install` once to set up the git hook, then `prek run --all-files` or `hatch check` to check the whole repository.
 The same hooks run in the `Pre-commit checks` job of the CI, and Dependabot keeps their versions current.
 
-Static type checking is done by [mypy][] over `src` and `tests`, configured through `[tool.mypy]` in the `pyproject.toml`.
-Type hints are optional: mypy only checks functions that carry annotations, so untyped code can be annotated gradually.
+Static type checking is done by [ty][] over `src` and `tests`, configured through `[tool.ty]` in the `pyproject.toml`.
+ty also checks functions without annotations.
+Their existing diagnostics are recorded in `ty-baseline.json`, so only new ones are reported.
+After annotating such a function, run `hatch check types --update-baseline` to drop its entries.
 
 [prek]: https://prek.j178.dev/
 [pre-commit]: https://pre-commit.com/
-[mypy]: https://mypy.readthedocs.io/
+[ty]: https://docs.astral.sh/ty/
 
 ## CI
 

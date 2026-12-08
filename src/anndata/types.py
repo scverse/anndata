@@ -161,8 +161,10 @@ class AnnDataLikeMetadataOnly(Protocol):
 class AnnDataLike(AnnDataLikeMetadataOnly, Protocol):
     """The full AnnData API."""
 
-    X: AlignedArray | None
-
+    @property
+    def X(self) -> AlignedArray | None: ...
+    @X.setter
+    def X(self, value: AlignedArray | None) -> None: ...
     @property
     def layers(self) -> MutableMapping[str | None, AlignedArray]: ...
 

@@ -263,7 +263,7 @@ def read_basic(
     if isinstance(elem, Mapping):
         # Backwards compat sparse arrays
         if "h5sparse_format" in elem.attrs:
-            return sparse_dataset(elem).to_memory()
+            return sparse_dataset(elem).to_memory()  # ty: ignore[invalid-argument-type]
         return {k: _reader.read_elem(v) for k, v in dict(elem).items()}
     return read_dataset(elem)  # TODO: Handle legacy
 
@@ -326,7 +326,7 @@ def read_partial(  # noqa: PLR0913
     layers=None,
     uns=None,
 ) -> ad.AnnData:
-    result = {}
+    result: dict[str, Any] = {}
     with h5py.File(pth, "r") as f:
         obs_idx, var_idx = _normalize_indices((obs_idx, var_idx), *read_indices(f))
         result["obs"] = read_elem_partial(
@@ -602,7 +602,7 @@ def _iter_chunks_for_copy(
     * If `dest` is not chunked, we write it in ~100MB chunks or 1000 rows, whichever is larger.
     """
     if dest.chunks and hasattr(dest, "iter_chunks"):
-        return dest.iter_chunks()
+        return dest.iter_chunks()  # ty: ignore[not-callable]
     else:
         shape = elem.shape
         # Number of rows that works out to
@@ -698,12 +698,12 @@ def write_basic_dask_dask_dense(
                     else {"chunks": zarr_chunks, "shards": dask_chunks}
                 ),
             }
-        g = f.require_array(k, shape=elem.shape, dtype=elem.dtype, **dataset_kwargs)
+        g = f.require_array(k, shape=elem.shape, dtype=elem.dtype, **dataset_kwargs)  # ty: ignore[invalid-argument-type]
     # use threaded scheduler with dask<=2025.3.0 avoid "Could not serialize object of type HighLevelGraph" error
     if isinstance(f, h5py.Group) or Version(version("dask")) <= Version("2025.3.0"):
-        da.store(elem, g, scheduler="threads")
+        da.store(elem, g, scheduler="threads")  # ty: ignore[invalid-argument-type]
     else:
-        da.store(elem, g)
+        da.store(elem, g)  # ty: ignore[invalid-argument-type]
 
 
 @_REGISTRY.register_read(h5py.Dataset, IOSpec("array", "0.2.0"))
@@ -803,7 +803,7 @@ def write_vlen_string_array_zarr(
             k,
             shape=elem.shape,
             # zarr’s `ZDTypeLike` is invariant, so its own dtypes don’t satisfy it
-            dtype=VariableLengthUTF8(),  # type: ignore[arg-type]
+            dtype=VariableLengthUTF8(),
             filters=filters,
             fill_value=fill_value,
             **dataset_kwargs,
@@ -1569,7 +1569,7 @@ def write_scalar_zarr(
         key,
         shape=(),
         # zarr’s `ZDTypeLike` is invariant, so its own dtypes don’t satisfy it
-        dtype=dtype,  # type: ignore[arg-type]
+        dtype=dtype,
         filters=filters,
         fill_value=fill_value,
         **dataset_kwargs,

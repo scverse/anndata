@@ -448,13 +448,13 @@ def gen_adata(  # noqa: PLR0913
     obsp = dict(
         array=xp.asarray(random_state.random((M, M))),
         sparse=sparse.random(M, M, format=sparse_fmt, random_state=random_state),
+        sparse_array=_gen_sparse_array((M, M), sparse_fmt, random_state),
     )
-    obsp["sparse_array"] = _gen_sparse_array((M, M), sparse_fmt, random_state)
     varp = dict(
         array=xp.asarray(random_state.random((N, N))),
         sparse=sparse.random(N, N, format=sparse_fmt, random_state=random_state),
+        sparse_array=_gen_sparse_array((N, N), sparse_fmt, random_state),
     )
-    varp["sparse_array"] = _gen_sparse_array((N, N), sparse_fmt, random_state)
     uns = dict(
         O_recarray=gen_vstr_recarray(N, 5),
         nested=dict(
@@ -654,7 +654,7 @@ def assert_equal_array_api(
         # really force it on b
         b = xp.asarray(asarray(b))
         if exact:
-            assert xp.all(a == b)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+            assert xp.all(a == b)  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         else:
             # `allclose` isn’t part of the array API standard, so compare on the host.
             # `equal_nan` is necessary for padding with NaN
@@ -725,8 +725,8 @@ def assert_equal_sparse(
         and hasattr(b, "indptr")
         and hasattr(b, "indices")
     ):
-        assert a.indptr.dtype == b.indptr.dtype, f"{elem_name}: indptr dtype mismatch"
-        assert a.indices.dtype == b.indices.dtype, (
+        assert a.indptr.dtype == b.indptr.dtype, f"{elem_name}: indptr dtype mismatch"  # ty: ignore[missing-attribute]
+        assert a.indices.dtype == b.indices.dtype, (  # ty: ignore[missing-attribute]
             f"{elem_name}: indices dtype mismatch"
         )
     a = asarray(a)
