@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from functools import partial, singledispatch
 from pathlib import Path
-from typing import TYPE_CHECKING, cast, overload
+from typing import TYPE_CHECKING, overload
 
 import h5py
 import numpy as np
@@ -24,8 +24,6 @@ from .registry import _LAZY_REGISTRY, IOSpec, read_elem
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
     from typing import Any, Final, Literal
-
-    from zarr.core.buffer import NDArrayLike
 
     from anndata.abc import CSCDataset, CSRDataset
     from anndata.experimental.backed._lazy_arrays import CategoricalArray, MaskedArray
@@ -286,13 +284,13 @@ def zarr_as_dask(
         else meta_from_array(z)  # what `da.from_zarr` infers
     )
     return da.map_blocks(
-        partial(_read_zarr_block, z), dtype=z.dtype, chunks=layout, meta=meta
+        lambda block_info: z[
+            tuple(slice(*loc) for loc in block_info[None]["array-location"])
+        ],
+        dtype=z.dtype,
+        chunks=layout,
+        meta=meta,
     )
-
-
-def _read_zarr_block(z: zarr.Array, block_info: BlockInfo) -> NDArrayLike:
-    idx = tuple(slice(*loc) for loc in block_info[None]["array-location"])
-    return cast("NDArrayLike", z[idx])  # slices never return a scalar
 
 
 def _gen_xarray_dict_iterator_from_elems(
