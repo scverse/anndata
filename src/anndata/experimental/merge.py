@@ -702,7 +702,7 @@ def concat_on_disk(  # noqa: PLR0913
                 "Only specify this once."
             )
             raise TypeError(msg)
-        keys, in_files = list(in_files.keys()), list(in_files.values())
+        keys, in_files = list(in_files.keys()), list(in_files.values())  # pyrefly: ignore[bad-assignment]
     else:
         in_files = list(in_files)
 

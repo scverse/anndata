@@ -171,7 +171,7 @@ def test_anndatas(
             sparse_fmt=sparse_fmt,
             obs_dtypes=[pd.CategoricalDtype(ordered=False)],
             var_dtypes=[pd.CategoricalDtype(ordered=False)],
-            **kw,
+            **kw,  # pyrefly: ignore[bad-argument-type]
         )
         # ensure some names overlap, others do not, for the off-axis so that inner/outer is properly tested
         off_names = getattr(a, f"{off_axis_name}_names").array.copy()

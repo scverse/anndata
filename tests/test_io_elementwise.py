@@ -74,7 +74,7 @@ def store(
         yield store
     finally:
         if diskfmt == "h5ad":
-            file.close()
+            file.close()  # pyrefly: ignore[unbound-name]
 
 
 sparse_formats = ["csr", "csc"]
@@ -505,7 +505,7 @@ def test_undersized_shape_to_default(store: h5py.Group | zarr.Group) -> None:
     arr_store = create_dense_store(store, shape=shape)
     X_dask_from_disk = read_elem_lazy(arr_store["X"])
     assert isinstance(X_dask_from_disk, DaskArray)
-    assert all(c <= s for c, s in zip(X_dask_from_disk.chunksize, shape, strict=True))
+    assert all(c <= s for c, s in zip(X_dask_from_disk.chunksize, shape, strict=True))  # pyrefly: ignore[missing-attribute]
     assert X_dask_from_disk.shape == shape
 
 
@@ -540,7 +540,7 @@ def test_read_lazy_2d_chunk_kwargs(
         arr_store = create_sparse_store(arr_type, store)
         X_dask_from_disk = read_elem_lazy(arr_store["X"], chunks=chunks)
     assert isinstance(X_dask_from_disk, DaskArray)
-    assert X_dask_from_disk.chunksize == expected_chunksize
+    assert X_dask_from_disk.chunksize == expected_chunksize  # pyrefly: ignore[missing-attribute]
     X_from_disk = read_elem(arr_store["X"])
     assert_equal(X_from_disk, X_dask_from_disk)
 
@@ -582,7 +582,7 @@ def bad_sparray(request: pytest.FixtureRequest):
         case "indices-data":
             m.indices = np.zeros(len(m.indices) * 2, dtype=m.indices.dtype)
         case "shape":
-            m._shape = (10**11, m.shape[1])  # type: ignore[attr-defined]
+            m._shape = (10**11, m.shape[1])  # pyrefly: ignore[missing-attribute]
         case _:
             pytest.fail(f"Unknown matrix type: {request.param}")
     return m
@@ -883,7 +883,7 @@ def test_override_specification() -> None:
 
     with pytest.raises(TypeError):
 
-        @registry.register_write(
+        @registry.register_write(  # pyrefly: ignore[bad-specialization]
             zarr.Group, ad.AnnData, IOSpec("some new type", "0.1.0")
         )
         def _(store, key, adata):
@@ -1062,7 +1062,7 @@ def test_chunking_1d_array(
     write_elem(store, "foo", arr, dataset_kwargs={"chunks": (25,)})
     lazy_arr = read_elem_lazy(store["foo"], chunks=chunks)
     assert isinstance(lazy_arr, DaskArray)
-    assert lazy_arr.chunksize == expected_chunks(
+    assert lazy_arr.chunksize == expected_chunks(  # pyrefly: ignore[missing-attribute]
         cast("h5py.Dataset | zarr.Array", store["foo"])
     )
 
@@ -1095,7 +1095,7 @@ def test_chunking_2d_array(
     )
     arr = read_elem_lazy(store["foo"], chunks=chunks)
     assert isinstance(arr, DaskArray)
-    assert arr.chunksize == expected_chunks(
+    assert arr.chunksize == expected_chunks(  # pyrefly: ignore[missing-attribute]
         cast("h5py.Dataset | zarr.Array", store["foo"])
     )
 
@@ -1118,7 +1118,7 @@ def test_h5_unchunked(
         )
         arr = read_elem_lazy(f["foo"])
     assert isinstance(arr, DaskArray)
-    assert arr.chunksize == expected_chunks
+    assert arr.chunksize == expected_chunks  # pyrefly: ignore[missing-attribute]
 
 
 @pytest.mark.zarr_io

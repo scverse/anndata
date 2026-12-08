@@ -388,7 +388,7 @@ def _resolve_use(  # noqa: PLR0911, PLR0912
             return (
                 () if k is None else ("layers",),
                 "X" if k is None else k,
-                use.get(adata),
+                use.get(adata),  # pyrefly: ignore[bad-argument-type]
             )
         case MetaAcc(dim=dim):
             return (), dim, use.get(adata)

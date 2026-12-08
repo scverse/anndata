@@ -391,7 +391,7 @@ def read_categorical(
     )
     elem_name = get_elem_name(elem)
     attrs: Mapping[str, Any] = elem.attrs
-    return CategoricalArray(
+    return CategoricalArray(  # pyrefly: ignore[bad-specialization]
         codes=elem["codes"],
         categories=elem["categories"],
         ordered=attrs["ordered"],
@@ -424,7 +424,7 @@ def read_nullable(
         values = elem["values"].astype("T")
     else:
         values = elem["values"]
-    return MaskedArray(
+    return MaskedArray(  # pyrefly: ignore[bad-specialization]
         values=values,
         mask=elem["mask"],
         dtype_str=encoding_type,

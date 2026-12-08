@@ -243,7 +243,7 @@ class IORegistry[RI: (_ReadInternal, _ReadLazyInternal), R: (Read, ReadLazy)]:
             raise IORegistryError._from_read_parts("read", self.read, src_type, spec)  # noqa: EM101
         # the registry cannot express that `RI`’s `_reader` type matches `reader`’s
         internal: Callable[..., Any] = self.read[src_type, spec]
-        return partial(internal, _reader=reader)
+        return partial(internal, _reader=reader)  # pyrefly: ignore[bad-return]
 
     def has_read(self, src_type: type, spec: IOSpec) -> bool:
         return (src_type, spec) in self.read

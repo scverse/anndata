@@ -293,8 +293,8 @@ def test_concat_data_subsetting(
             if np.isscalar(index) and index == "a"
             else index
         )
-        remote_concatenated = remote_concatenated[subset_index]
-        orig_concatenated = orig_concatenated[subset_index]
+        remote_concatenated = remote_concatenated[subset_index]  # pyrefly: ignore[bad-index]
+        orig_concatenated = orig_concatenated[subset_index]  # pyrefly: ignore[bad-index]
     in_memory_remote_concatenated = remote_concatenated.to_memory()
     assert isinstance(in_memory_remote_concatenated.obs, pd.DataFrame)
     assert isinstance(orig_concatenated.obs, pd.DataFrame)

@@ -172,7 +172,7 @@ class Raw:
     ) -> Raw:
         """Like `__getitem__`, but also accepts `IndexManager` objects stored by views."""
         oidx, vidx = self._normalize_indices(index)
-        adata = self._adata._getitem(oidx) if parent is None else parent
+        adata = self._adata._getitem(oidx) if parent is None else parent  # pyrefly: ignore[bad-argument-type]
 
         # To preserve two dimensional shape
         if isinstance(vidx, int | np.integer):
@@ -260,7 +260,7 @@ class Raw:
             return np.ravel(a)
         if isinstance(a, SupportsArrayApiBase):
             # the array API standard has no `ravel`, and we stay in the namespace
-            return a.__array_namespace__().reshape(a, (-1,))  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+            return a.__array_namespace__().reshape(a, (-1,))  # pyrefly: ignore[bad-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         return np.ravel(asarray(a))
 
 

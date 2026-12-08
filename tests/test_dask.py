@@ -505,6 +505,6 @@ def test_dask_chunks_and_shards_roundtrip(
         expected_dask_chunks = (
             expected_chunks if expected_shards is None else expected_shards
         )
-        assert dask_array.chunksize == expected_dask_chunks, (
+        assert dask_array.chunksize == expected_dask_chunks, (  # pyrefly: ignore[missing-attribute]
             f"{dask_array.chunksize} != {expected_dask_chunks} for {type(arr)}"
         )

@@ -119,7 +119,7 @@ def test_resolve_empty_segment(spec: str) -> None:
 @pytest.mark.parametrize("k", [0, 1.0, True, None])
 def test_item_invalid_key(k: object) -> None:
     with pytest.raises(TypeError, match=r"Unsupported uns key"):
-        A.uns["a"][k]  # type: ignore[index]
+        A.uns["a"][k]  # pyrefly: ignore[bad-index]
 
 
 @pytest.mark.parametrize(
@@ -201,7 +201,7 @@ def test_get(adata: AnnData) -> None:
         adata[A.varm["df"].DF["b"]], adata[A.varm["df"][:, 1]]
     )
     with pytest.raises(TypeError, match=r"can only be used to get the whole item"):
-        A.uns["foo"].get(adata, 0)  # type: ignore[arg-type]
+        A.uns["foo"].get(adata, 0)  # pyrefly: ignore[bad-argument-type]
 
 
 def test_set(adata: AnnData) -> None:
@@ -269,7 +269,7 @@ def test_not_in(adata: AnnData, acc: MapAcc | RefAcc | AdRef) -> None:
 
 def test_dims_item_unsupported() -> None:
     with pytest.raises(TypeError, match=r"Cast it"):
-        A.uns["a"].dims(None)  # type: ignore[arg-type]
+        A.uns["a"].dims(None)  # pyrefly: ignore[bad-argument-type]
 
 
 @pytest.fixture(params=["0.13", "0.14"])

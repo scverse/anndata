@@ -55,7 +55,7 @@ def _copy_value[V: AlignedAny](v: V) -> V:
     if isinstance(v, OnDiskArray | None):
         return v  # on-disk arrays can’t be copied
     if isinstance(v, AwkArray):
-        return copy(v)  # immutable buffers, so a shallow copy is enough
+        return copy(v)  # immutable buffers, so a shallow copy is enough  # pyrefly: ignore[bad-return]
     if isinstance(v, pd.DataFrame | Dataset2D | XDataArray):
         return cast("V", v.copy())
     return _copy_array(v)
@@ -75,8 +75,8 @@ def _copy_array(
         return a.copy()
     if isinstance(a, SupportsArrayApiBase):
         # the array API standard has no `.copy()`, e.g. `torch.Tensor` lacks it
-        return a.__array_namespace__().asarray(a, copy=True)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
-    return a.copy()
+        return a.__array_namespace__().asarray(a, copy=True)  # pyrefly: ignore[bad-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
+    return a.copy()  # pyrefly: ignore[missing-attribute]
 
 
 def _on_disk_x(
@@ -191,7 +191,7 @@ class AlignedMappingBase[
         """Returns a subset copy-on-write view of the object."""
         return self._view_class(self, parent, subset_idx)
 
-    @deprecated(Deprecation("0.10.2", deprecation_msg("as_dict", "dict(obj)")))
+    @deprecated(Deprecation("0.10.2", deprecation_msg("as_dict", "dict(obj)")))  # pyrefly: ignore[bad-argument-type]
     def as_dict(self) -> dict[K, V]:
         return dict(self)
 
@@ -202,7 +202,7 @@ class AlignedView[
     K: (str, str | None),
     V: (AlignedAny, AlignedArray),
 ](AlignedMappingBase[I, K, V]):
-    is_view: ClassVar[Literal[True]] = True
+    is_view: ClassVar[Literal[True]] = True  # pyrefly: ignore[bad-override]
 
     # override docstring
     parent: AnnData
@@ -272,7 +272,7 @@ class AlignedActual[
     K: (str, str | None),
     V: (AlignedAny, AlignedArray),
 ](AlignedMappingBase[I, K, V]):
-    is_view: ClassVar[Literal[False]] = False
+    is_view: ClassVar[Literal[False]] = False  # pyrefly: ignore[bad-override]
 
     _data: MutableMapping[K, V]
     """Underlying mapping to the data"""
@@ -392,8 +392,8 @@ class LayersBase(AlignedMappingBase[TwoDIdx, str | None, "AlignedArray"]):
     """
 
     _allow_df: ClassVar = False
-    attrname: ClassVar[Literal["layers"]] = "layers"
-    axes: ClassVar[tuple[Literal[0], Literal[1]]] = (0, 1)
+    attrname: ClassVar[Literal["layers"]] = "layers"  # pyrefly: ignore[bad-override]
+    axes: ClassVar[tuple[Literal[0], Literal[1]]] = (0, 1)  # pyrefly: ignore[bad-override]
 
     isbacked: bool
 
@@ -651,7 +651,7 @@ class AlignedMappingProperty[A: AlignedActual, V: AlignedView, K: (str, str | No
                     "to drop it and silence this warning.",
                     FutureWarning,
                 )
-                value = {**value, None: x}
+                value = {**value, None: x}  # pyrefly: ignore[bad-assignment]
         setattr(obj, f"_{self.name}", value)
 
     def __delete__(self, obj: AnnData) -> None:

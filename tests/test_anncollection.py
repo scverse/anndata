@@ -93,7 +93,7 @@ def test_iterate_axis_drop_last(
     assert [idx for _, idx in batches] == [
         list(range(i, i + batch_size)) for i in range(0, n - batch_size + 1, batch_size)
     ]
-    assert all(batch.shape[axis] == batch_size for batch, _ in batches)
+    assert all(batch.shape[axis] == batch_size for batch, _ in batches)  # pyrefly: ignore[missing-attribute]
 
 
 @pytest.mark.parametrize("adatas", [np.array], indirect=True)

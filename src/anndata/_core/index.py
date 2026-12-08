@@ -129,7 +129,7 @@ def _from_str(indexer: str, index: pd.Index) -> int | slice | NDArray[np.bool_]:
     return index.get_loc(indexer)
 
 
-@_gen_anndata_index.register(XDataArray)
+@_gen_anndata_index.register(XDataArray)  # pyrefly: ignore[bad-singledispatch-register]
 def _from_xarray(indexer: XDataArray, index: pd.Index) -> np.ndarray:
     if isinstance(indexer.data, DaskArray):
         return indexer.data.compute()
@@ -144,7 +144,7 @@ def _from_sparse(
     return _gen_anndata_index(indexer.toarray(), index)
 
 
-@_gen_anndata_index.register(Sequence)
+@_gen_anndata_index.register(Sequence)  # pyrefly: ignore[bad-singledispatch-register]
 def _from_sequence(
     indexer: Sequence[object],
     index: pd.Index,
@@ -177,9 +177,9 @@ def _from_array(
     if indexer.shape == (index.shape[0], 1) or indexer.shape == (1, index.shape[0]):
         # the array API has no `ravel`, and `np.matrix` is always 2D
         indexer = (
-            np.asarray(indexer).reshape(-1)
+            np.asarray(indexer).reshape(-1)  # pyrefly: ignore[bad-assignment]
             if isinstance(indexer, np.matrix)
-            else xp.reshape(indexer, (-1,))  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+            else xp.reshape(indexer, (-1,))  # pyrefly: ignore[bad-argument-type, no-matching-overload]  # https://github.com/data-apis/array-api-compat/issues/485
         )
     # https://github.com/numpy/numpy/issues/27545
     is_numpy_string = indexer.dtype == np.dtypes.StringDType()
@@ -187,14 +187,14 @@ def _from_array(
     if not is_numpy_string or is_pandas_idx(indexer):
         # if it is a float array or something along those lines, convert it to integers
         if XArrayDtype.Float(indexer):
-            indexer_int = xp.astype(indexer, xp.int64)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
-            if xp.any((indexer - indexer_int) != 0):  # type: ignore[operator]  # https://github.com/data-apis/array-api-compat/issues/485
+            indexer_int = xp.astype(indexer, xp.int64)  # pyrefly: ignore[bad-argument-type, no-matching-overload]  # https://github.com/data-apis/array-api-compat/issues/485
+            if xp.any((indexer - indexer_int) != 0):  # pyrefly: ignore[bad-argument-type, unsupported-operation]  # https://github.com/data-apis/array-api-compat/issues/485
                 msg = f"Indexer {indexer!r} has floating point values."
                 raise IndexError(msg)
             return indexer_int
         if XArrayDtype.SignedInt(indexer) or XArrayDtype.UnsignedInt(indexer):
             # Might not work for range indexes
-            return np.asarray(indexer) if is_pandas_idx(indexer) else indexer
+            return np.asarray(indexer) if is_pandas_idx(indexer) else indexer  # pyrefly: ignore[bad-return]
         if XArrayDtype.Bool(indexer):
             if indexer.shape != index.shape:
                 msg = (
@@ -203,7 +203,7 @@ def _from_array(
                     f"AnnData index has shape {index.shape}."
                 )
                 raise IndexError(msg)
-            return np.asarray(indexer) if is_pandas_idx(indexer) else indexer
+            return np.asarray(indexer) if is_pandas_idx(indexer) else indexer  # pyrefly: ignore[bad-return]
         if not isinstance(indexer, np.ndarray) and has_xp_base(indexer):
             msg = f"indexer is array-api compatible but has unsupported dtype: {indexer.dtype}"
             raise ValueError(msg)
@@ -218,14 +218,14 @@ def _from_array(
         )
     )
     positions = index.get_indexer(names)
-    if xp.any(positions < 0):  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+    if xp.any(positions < 0):  # pyrefly: ignore[bad-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         not_found = names[positions < 0]
         msg = (
             f"Values {list(not_found)}, from {list(names)}, "
             "are not valid obs/ var names or indices."
         )
         raise KeyError(msg)
-    return positions  # np.ndarray[int]
+    return positions  # np.ndarray[int]  # pyrefly: ignore[bad-return]
 
 
 def _normalize_index(
@@ -367,8 +367,8 @@ def array_api_ix(*args: SupportsArrayApiBase) -> tuple[SupportsArrayApiBase, ...
             msg = "Cross index must be 1 dimensional"
             raise ValueError(msg)
         if xp.isdtype(new.dtype, "bool"):
-            (new,) = xp.nonzero(new)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
-        new = xp.reshape(new, (1,) * k + (-1,) + (1,) * (n_dims - k - 1))  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+            (new,) = xp.nonzero(new)  # pyrefly: ignore[bad-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
+        new = xp.reshape(new, (1,) * k + (-1,) + (1,) * (n_dims - k - 1))  # pyrefly: ignore[bad-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         out.append(new)
     return tuple(out)
 

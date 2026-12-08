@@ -40,7 +40,7 @@ def _gen_dataframe(
     raise ValueError(msg)
 
 
-@_gen_dataframe.register(Mapping)
+@_gen_dataframe.register(Mapping)  # pyrefly: ignore[bad-singledispatch-register]
 @_gen_dataframe.register(type(None))
 def _gen_dataframe_mapping(
     anno: Mapping[str, Any] | None,

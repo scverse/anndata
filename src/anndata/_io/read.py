@@ -107,7 +107,7 @@ def read_umi_tools(
     # import gzip to read a gzipped file :-)
     table = pd.read_table(filename, dtype={"gene": "category", "cell": "category"})
 
-    X = sparse.csr_matrix(
+    X = sparse.csr_matrix(  # pyrefly: ignore[no-matching-overload]
         (table["count"], (table["cell"].cat.codes, table["gene"].cat.codes)),
         dtype=None if dtype is None else np.dtype(dtype),
     )

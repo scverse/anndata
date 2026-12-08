@@ -157,8 +157,8 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         dtype: np.dtype | None = None,
     ) -> SparseMatrixType:
         """Create an in-memory matrix of :attr:`memory_format` from buffers or a shape."""
-        # `memory_format` and the buffers’ backend both follow `is_gpu()`, which mypy can’t see
-        return self.memory_format(arg1, shape=shape, dtype=dtype)  # type: ignore[arg-type]
+        # `memory_format` and the buffers’ backend both follow `is_gpu()`, which pyrefly can’t see
+        return self.memory_format(arg1, shape=shape, dtype=dtype)  # pyrefly: ignore[no-matching-overload]
 
     @property
     def np_module(self) -> ModuleType:
@@ -299,7 +299,7 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         )
         key = self._gen_maj_min_tuple(major_index, minor_index)
         # The stubs can’t type an unknown index. `minor_index` is a slice, so this is a matrix.
-        return self._construct(vectors, shape=self.shape)[key]  # type: ignore[index,return-value]
+        return self._construct(vectors, shape=self.shape)[key]  # pyrefly: ignore[bad-index]
 
     @_get.register
     def _get_intXslice(self, major_index: int, minor_index: slice) -> SparseMatrixType:

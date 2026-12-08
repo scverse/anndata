@@ -87,7 +87,7 @@ subset_func2 = subset_func
 
 
 class NDArraySubclass(np.ndarray):
-    def view(self, dtype=None, typ=None):
+    def view(self, dtype=None, typ=None):  # pyrefly: ignore[bad-override]
         return self
 
 
@@ -828,20 +828,20 @@ def test_view_mixin_copies_data(adata, array_type: type, attr):
 
     view = adata[:50]
     arr_view = view.X if attr == "X" else getattr(view, attr)["arr"]
-    arr_view_copy = arr_view.copy()
+    arr_view_copy = arr_view.copy()  # pyrefly: ignore[missing-attribute]
 
     if sparse.issparse(X):
-        assert not np.shares_memory(arr_view.indices, arr_view_copy.indices)
-        assert not np.shares_memory(arr_view.indptr, arr_view_copy.indptr)
-        assert not np.shares_memory(arr_view.data, arr_view_copy.data)
+        assert not np.shares_memory(arr_view.indices, arr_view_copy.indices)  # pyrefly: ignore[missing-attribute]
+        assert not np.shares_memory(arr_view.indptr, arr_view_copy.indptr)  # pyrefly: ignore[missing-attribute]
+        assert not np.shares_memory(arr_view.data, arr_view_copy.data)  # pyrefly: ignore[missing-attribute]
 
         arr_view_copy.data[0] = -5
-        assert not np.array_equal(arr_view_copy.data, arr_view.data)
+        assert not np.array_equal(arr_view_copy.data, arr_view.data)  # pyrefly: ignore[missing-attribute]
     else:
         assert not np.shares_memory(arr_view, arr_view_copy)
 
         arr_view_copy[0, 0] = -5
-        assert not np.array_equal(arr_view_copy, arr_view)
+        assert not np.array_equal(arr_view_copy, arr_view)  # pyrefly: ignore[bad-argument-type]
 
 
 def test_copy_X_dtype():
@@ -956,7 +956,7 @@ def test_ellipsis_index(
 )
 def test_index_3d_errors(index: tuple[int | EllipsisType, ...], expected_error: str):
     with pytest.raises(IndexError, match=expected_error):
-        gen_adata((10, 10))[index]  # type: ignore[index]  # deliberately invalid
+        gen_adata((10, 10))[index]  # pyrefly: ignore[bad-index]  # deliberately invalid
 
 
 @pytest.mark.parametrize(
@@ -983,13 +983,13 @@ def test_index_float_sequence_raises_error(
 ) -> None:
     adata = gen_adata((10, 10))
     with pytest.raises(IndexError, match=r"has floating point values"):
-        adata[index]  # type: ignore[index]  # deliberately invalid
+        adata[index]  # pyrefly: ignore[bad-index]  # deliberately invalid
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_index_integral_float_sequence(dtype: type[np.floating]) -> None:
     adata = gen_adata((10, 10))
-    subset = adata[np.array([1.0, 3.0], dtype=dtype)]
+    subset = adata[np.array([1.0, 3.0], dtype=dtype)]  # pyrefly: ignore[bad-index]
     assert subset.obs_names.equals(adata.obs_names[[1, 3]])
 
 
@@ -1135,7 +1135,7 @@ def test_double_index_jax(*, to_bool: bool, mixed: bool) -> None:
         if mixed:
             bool_mask[subset2] = True
         else:
-            bool_mask = bool_mask.at[subset2].set(True)  # noqa: PD008
+            bool_mask = bool_mask.at[subset2].set(True)  # noqa: PD008  # pyrefly: ignore[missing-attribute]
         v2 = adata[jnp.zeros(10).astype("bool").at[subset1].set(True), :][bool_mask, :]  # noqa: PD008
     else:
         v2 = adata[subset1, :][subset2, :]

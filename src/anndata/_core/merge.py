@@ -213,7 +213,7 @@ def equal_sparse(a, b) -> bool:
             (len(comp.data) == 0)
             or (
                 xp.isnan(a[comp]).all()
-                and xp.isnan(b[comp]).all()
+                and xp.isnan(b[comp]).all()  # pyrefly: ignore[bad-index]
             )
         )
         # fmt: on
@@ -292,7 +292,7 @@ def unify_dtypes[T: (pd.DataFrame, Dataset2D)](dfs: Iterable[T]) -> list[T]:
     for df in dfs:
         for col, dtype in new_dtypes.items():
             if col in df:
-                df[col] = df[col].astype(dtype)
+                df[col] = df[col].astype(dtype)  # pyrefly: ignore[unsupported-operation]
     return dfs
 
 
@@ -626,7 +626,7 @@ class Reindexer:
         # This prevents 0's from being stored explicitly in the sparse matrices when outer joining, for example (see below).
         if (
             is_sparse_sub := isinstance(el._meta, CSArray | CSMatrix | CupyCSMatrix)
-            and el.chunksize[minor_axis := int(el._meta.format == "csr")]
+            and el.chunksize[minor_axis := int(el._meta.format == "csr")]  # pyrefly: ignore[missing-attribute]
             == el.shape[minor_axis]
             and axis == minor_axis
             and is_outer
@@ -656,8 +656,8 @@ class Reindexer:
         if is_outer:
             # TODO: Remove this condition once https://github.com/dask/dask/pull/12078 is released
             if is_sparse_sub and np.isscalar(fill_value):
-                fill_value = np.array([[fill_value]])
-            sub_el[make_slice(indexer == -1, axis, len(shape))] = fill_value
+                fill_value = np.array([[fill_value]])  # pyrefly: ignore[bad-assignment]
+            sub_el[make_slice(indexer == -1, axis, len(shape))] = fill_value  # pyrefly: ignore[unsupported-operation]
 
         return sub_el
 
@@ -673,7 +673,7 @@ class Reindexer:
             shape = list(el.shape)
             shape[axis] = len(self.new_idx)
             # cupy rejects non-numeric fill values at runtime
-            return cp.broadcast_to(cp.asarray(fill_value), tuple(shape))  # type: ignore[arg-type]
+            return cp.broadcast_to(cp.asarray(fill_value), tuple(shape))  # pyrefly: ignore[bad-argument-type]
 
         old_idx_tuple = make_slice(self.old_pos, axis, len(el.shape))
         new_idx_tuple = make_slice(self.new_pos, axis, len(el.shape))
@@ -681,7 +681,7 @@ class Reindexer:
         out_shape = list(el.shape)
         out_shape[axis] = len(self.new_idx)
 
-        out = cp.full(tuple(out_shape), fill_value)  # type: ignore[arg-type]  # see above
+        out = cp.full(tuple(out_shape), fill_value)  # pyrefly: ignore[no-matching-overload]  # see above
         out[new_idx_tuple] = el[old_idx_tuple]
 
         return out
@@ -705,19 +705,19 @@ class Reindexer:
             # convert fill_value to the same type as el - to keep everything in the same dtype
             # fv = xp.asarray(fill_value, dtype=getattr(el, "dtype", None))
             # array API implementations reject non-numeric fill values at runtime
-            fv = xp.asarray(fill_value)  # type: ignore[arg-type]
+            fv = xp.asarray(fill_value)  # pyrefly: ignore[bad-argument-type]
             return xp.broadcast_to(fv, tuple(shape))
         # marking which positions are missing, so we could use fill_value
         missing_mask = indexer == -1
         safe_indexer = xp.where(missing_mask, 0, indexer)
-        taken = xp.take(el, safe_indexer, axis=axis)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+        taken = xp.take(el, safe_indexer, axis=axis)  # pyrefly: ignore[bad-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         # Expand mask so we can apply xp.where along the right axis
         mask_shape = [1] * taken.ndim
         mask_shape[axis] = -1
         mask = xp.reshape(missing_mask, tuple(mask_shape))
         if not xp.any(missing_mask):
             return taken
-        fv = xp.asarray(fill_value)  # type: ignore[arg-type]  # see above
+        fv = xp.asarray(fill_value)  # pyrefly: ignore[bad-argument-type]  # see above
         return xp.where(mask, fv, taken)
 
     def _apply_to_sparse[M: (CSMatrix, CSArray, CupyCSMatrix)](  # noqa: PLR0912
@@ -761,7 +761,7 @@ class Reindexer:
             if fill_value == 0:
                 return csr_cls(shape)
             elif isinstance(el, CupyCSMatrix):
-                return type(el)(cp.broadcast_to(cp.asarray(fill_value), shape))
+                return type(el)(cp.broadcast_to(cp.asarray(fill_value), shape))  # pyrefly: ignore[unbound-name]
             else:
                 return type(el)(np.broadcast_to(np.asarray(fill_value), shape))
 
@@ -772,18 +772,18 @@ class Reindexer:
         # `old_new` maps old to new positions along `axis`
         # TODO: dedupe once https://github.com/python/mypy/issues/22302 is fixed
         if isinstance(el, CupyCSMatrix):
-            ones = cp.ones(len(self.new_pos), dtype=idxmtx_dtype)
+            ones = cp.ones(len(self.new_pos), dtype=idxmtx_dtype)  # pyrefly: ignore[unbound-name]
             old_new = (cp.asarray(self.old_pos), cp.asarray(self.new_pos))
         else:
             ones = np.ones(len(self.new_pos), dtype=idxmtx_dtype)
             old_new = (np.asarray(self.old_pos), np.asarray(self.new_pos))
         shape_old_new = (len(self.old_idx), len(self.new_idx))
-        idxmtx = coo_cls(
+        idxmtx = coo_cls(  # pyrefly: ignore[no-matching-overload]
             (ones, old_new if axis == 1 else old_new[::-1]),
             shape=shape_old_new if axis == 1 else shape_old_new[::-1],
             dtype=idxmtx_dtype,
         )
-        product = el @ idxmtx if axis == 1 else idxmtx @ el
+        product = el @ idxmtx if axis == 1 else idxmtx @ el  # pyrefly: ignore[unsupported-operation]
 
         if len(to_fill) > 0:
             # CSC/CSR can efficiently set whole columns/rows
@@ -898,7 +898,7 @@ def concat_arrays(  # noqa: PLR0911, PLR0912
             msg = "Cannot concatenate a dataframe with other array types."
             raise NotImplementedError(msg)
         # TODO: behaviour here should be chosen through a merge strategy
-        df = pd.concat(
+        df = pd.concat(  # pyrefly: ignore[no-matching-overload]
             unify_dtypes(f(x) for f, x in zip(reindexers, arrays, strict=True)),
             axis=axis,
             ignore_index=True,
@@ -1004,7 +1004,9 @@ def inner_concat_aligned_mapping(
         els = [m[k] for m in mappings]
         if reindexers is None:
             cur_reindexers = gen_inner_reindexers(
-                els, new_index=index, axis=concat_axis
+                els,
+                new_index=index,
+                axis=concat_axis,  # pyrefly: ignore[bad-argument-type]
             )
         else:
             cur_reindexers = reindexers
@@ -1124,7 +1126,7 @@ def missing_element(
         msg = "Cannot generate missing elements when there are multiple array backends supported including at least one that is array api compatible."
         raise ValueError(msg)
     xp = next(iter(non_numpy_array_apis)) if len(non_numpy_array_apis) == 1 else np
-    return xp.zeros(shape, dtype=bool)
+    return xp.zeros(shape, dtype=bool)  # pyrefly: ignore[bad-return]
 
 
 def outer_concat_aligned_mapping(
@@ -1146,7 +1148,10 @@ def outer_concat_aligned_mapping(
         els = [m.get(k, MissingVal) for m in mappings]
         if reindexers is None:
             cur_reindexers = gen_outer_reindexers(
-                els, ns, new_index=index, axis=concat_axis
+                els,
+                ns,
+                new_index=index,  # pyrefly: ignore[bad-argument-type]
+                axis=concat_axis,
             )
         else:
             cur_reindexers = reindexers
@@ -1166,7 +1171,7 @@ def outer_concat_aligned_mapping(
                 if not_missing(el)
                 else missing_element(
                     n,
-                    axis=concat_axis,
+                    axis=concat_axis,  # pyrefly: ignore[bad-argument-type]
                     els=els,
                     fill_value=fill_value,
                     off_axis_size=off_axis_size,
@@ -1225,7 +1230,7 @@ def merge_dataframes(
 ) -> pd.DataFrame:
     dfs = [Reindexer(df.index, new_index)(df, axis=0) for df in dfs]
     # New dataframe with all shared data
-    new_df = pd.DataFrame(merge_strategy(dfs), index=new_index)
+    new_df = pd.DataFrame(merge_strategy(dfs), index=new_index)  # pyrefly: ignore[bad-argument-type]
     return new_df
 
 
@@ -1752,7 +1757,7 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
     # Label column
     label_col = pd.Categorical.from_codes(
         np.repeat(np.arange(len(adatas)), [a.shape[axis] for a in adatas]),
-        categories=pd.Index(keys),
+        categories=pd.Index(keys),  # pyrefly: ignore[no-matching-overload]
     )
 
     # Combining indexes
@@ -1898,7 +1903,7 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
             "not concatenating `.raw` attributes."
         )
         warn(msg, UserWarning)
-    return AnnData(**{
+    return AnnData(**{  # pyrefly: ignore[bad-argument-type]
         "layers": layers,
         axis_name: concat_annot,
         alt_axis_name: alt_annot,

@@ -40,7 +40,7 @@ def _construct_layer(arr2d: np.ndarray, arr3d: np.ndarray) -> np.ndarray:
 def _set_x(arr2d: np.ndarray, arr3d: np.ndarray) -> np.ndarray:
     adata = ad.AnnData(X=arr2d)
     adata.X = arr3d
-    return adata.X
+    return adata.X  # pyrefly: ignore[bad-return]
 
 
 def _set_layer_item(arr2d: np.ndarray, arr3d: np.ndarray) -> np.ndarray:

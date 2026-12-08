@@ -35,7 +35,7 @@ _RST_FILTERS: Sequence[WarningFilter] = (
 def setup_env() -> None:
     import anndata
 
-    anndata.settings.reset(*anndata.settings.model_fields_set)
+    anndata.settings.reset(*anndata.settings.model_fields_set)  # pyrefly: ignore[bad-argument-type]
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -114,7 +114,7 @@ def _convert_on_top(
 
 # AnnLoader has the same arguments as DataLoader, but uses BatchIndexSampler by default
 @deprecated(
-    Deprecation("0.12.17", "Use :class:`annbatch.Loader` instead of `AnnLoader`")
+    Deprecation("0.12.17", "Use :class:`annbatch.Loader` instead of `AnnLoader`")  # pyrefly: ignore[bad-argument-type]
 )
 class AnnLoader(DataLoader):
     """\

@@ -90,7 +90,7 @@ class IndexManager:
             # (1, 0) is the default python interpreter key from __dlpack_device__ i.e., where numpy arrays live.
             # As of 2023 dlpack, it must be possible for a library to export to this, see: https://data-apis.org/array-api/latest/API_specification/generated/array_api.array.__dlpack__.html#array_api.array.__dlpack__
             # However, https://github.com/numpy/numpy/issues/20742 means we can't roundtrip jax arrays using dlpack so better to just let numpy do its thing in asarray.
-            self.add_array(np.asarray(self.get_default()))
+            self.add_array(np.asarray(self.get_default()))  # pyrefly: ignore[bad-argument-type]
         res = np.from_dlpack(self._manager[(1, 0)])
         return res.copy() if copy else res
 
@@ -121,13 +121,13 @@ class IndexManager:
             if existing_xp is xp:
                 return existing
             try:
-                return xp.from_dlpack(existing)  # type: ignore[return-value]  # https://github.com/data-apis/array-api-compat/issues/485
+                return xp.from_dlpack(existing)  # pyrefly: ignore[bad-return]  # https://github.com/data-apis/array-api-compat/issues/485
             except BufferError:
                 # Some old Array API implementations don’t support DLPack 1.0 (e.g. DLPACK_FLAG_BITMASK_READ_ONLY)
                 # E.g. https://github.com/jax-ml/jax/issues/40789
                 # See “Notes” at the end of https://data-apis.org/array-api/latest/API_specification/generated/array_api.array.__dlpack__.html
-                return xp.asarray(existing)  # type: ignore[arg-type, return-value]  # https://github.com/data-apis/array-api-compat/issues/485
-        self.add_array(xp.from_dlpack(src_arr, copy=True))  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+                return xp.asarray(existing)  # pyrefly: ignore[bad-argument-type, bad-return]  # https://github.com/data-apis/array-api-compat/issues/485
+        self.add_array(xp.from_dlpack(src_arr, copy=True))  # pyrefly: ignore[bad-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         return self._manager[device]
 
 
@@ -366,7 +366,7 @@ def _dtype_fields(
     if (fields := dtype.fields) is None:
         msg = f"Expected a structured dtype, got {dtype}"
         raise ValueError(msg)
-    return fields
+    return fields  # pyrefly: ignore[bad-return]
 
 
 def _from_fixed_length_strings(value: NDArray[np.void]) -> NDArray[np.void]:
@@ -519,7 +519,7 @@ def _move_adj_mtx(d: dict[str, Any]) -> None:  # any: old compat API
 def _transpose_by_block(dask_array: DaskArray) -> DaskArray:
     import dask.array as da
 
-    b = dask_array.blocks
+    b = dask_array.blocks  # pyrefly: ignore[missing-attribute]
     b_raveled = b.ravel()
     block_layout = np.zeros(b.shape, dtype=object)
 

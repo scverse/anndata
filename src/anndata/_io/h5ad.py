@@ -203,7 +203,7 @@ def write_sparse_as_dense(
     dset = f.create_dataset(key, shape=value.shape, dtype=value.dtype, **dataset_kwargs)
     compressed_axis = int(isinstance(value, sparse.csc_matrix))
     for idx in idx_chunks_along_axis(value.shape, compressed_axis, 1000):
-        chunk = value[idx]
+        chunk = value[idx]  # pyrefly: ignore[bad-index]
         assert not isinstance(chunk, float)  # slicing never yields a scalar
         dset[idx] = chunk.toarray()
     if real_key is not None:

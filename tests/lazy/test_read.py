@@ -71,7 +71,7 @@ def test_access_count_subset(
         "obs/cat/codes",
         *non_obs_elem_names,
     ])
-    adata_remote_tall_skinny[adata_remote_tall_skinny.obs["cat"] == "a", :]
+    adata_remote_tall_skinny[adata_remote_tall_skinny.obs["cat"] == "a", :]  # pyrefly: ignore[bad-index]
     # all codes read in for subset (from 4 chunks as set in the fixture)
     remote_store_tall_skinny.assert_access_count("obs/cat/codes", 4)
     for elem_name in non_obs_elem_names:
@@ -265,7 +265,7 @@ def test_chunks_df(
     assert isinstance(ds, Dataset2D)
     for k in ds:
         if isinstance(arr := ds[k].data, DaskArray):
-            assert arr.chunksize == expected_chunks
+            assert arr.chunksize == expected_chunks  # pyrefly: ignore[missing-attribute]
 
 
 def test_nullable_string_index_decoding(tmp_path: Path):

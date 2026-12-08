@@ -153,13 +153,13 @@ def test_backing(adata: ad.AnnData, tmp_path: Path, backing_h5ad: Path) -> None:
     assert not adata.file.is_open
     assert adata.isbacked
     assert adata[:, 0].is_view
-    assert adata[:, 0].X.tolist() == np.reshape([1, 4, 7], (3, 1)).tolist()
+    assert adata[:, 0].X.tolist() == np.reshape([1, 4, 7], (3, 1)).tolist()  # pyrefly: ignore[missing-attribute]
     # this might give us a trouble as the user might not
     # know that the file is open again....
     assert adata.file.is_open
 
     adata[:2, 0].X = np.array([[0], [0]])
-    assert adata[:, 0].X.tolist() == np.reshape([1, 4, 7], (3, 1)).tolist()
+    assert adata[:, 0].X.tolist() == np.reshape([1, 4, 7], (3, 1)).tolist()  # pyrefly: ignore[missing-attribute]
 
     adata_subset = adata[:2, [0, 1]]
     assert adata_subset.is_view
@@ -175,7 +175,7 @@ def test_backing(adata: ad.AnnData, tmp_path: Path, backing_h5ad: Path) -> None:
     with pytest.raises(ValueError, match=r"pass a filename.*to_memory"):
         adata_subset.varm["v2"] = np.zeros((2, 2))
     with pytest.raises(ValueError, match=r"pass a filename.*to_memory"):
-        adata_subset.layers["float2"] = adata_subset.layers["float"].copy()
+        adata_subset.layers["float2"] = adata_subset.layers["float"].copy()  # pyrefly: ignore[missing-attribute]
 
     # Things should stay the same after failed operations
     assert subset_hash == joblib.hash(adata_subset)
@@ -335,15 +335,15 @@ def test_backed_modification(adata: ad.AnnData, backing_h5ad: Path):
     assert not adata.file.is_open
     assert adata.isbacked
 
-    adata.X[0, [0, 2]] = 10
-    adata.X[1, [0, 2]] = [11, 12]
-    adata.X[2, 1] = 13  # If it were written as sparse, this should fail
+    adata.X[0, [0, 2]] = 10  # pyrefly: ignore[unsupported-operation]
+    adata.X[1, [0, 2]] = [11, 12]  # pyrefly: ignore[unsupported-operation]
+    adata.X[2, 1] = 13  # If it were written as sparse, this should fail  # pyrefly: ignore[unsupported-operation]
 
     assert adata.isbacked
 
-    assert np.all(adata.X[0, :] == np.array([10, 0, 10]))
-    assert np.all(adata.X[1, :] == np.array([11, 0, 12]))
-    assert np.all(adata.X[2, :] == np.array([7, 13, 9]))
+    assert np.all(adata.X[0, :] == np.array([10, 0, 10]))  # pyrefly: ignore[unsupported-operation]
+    assert np.all(adata.X[1, :] == np.array([11, 0, 12]))  # pyrefly: ignore[unsupported-operation]
+    assert np.all(adata.X[2, :] == np.array([7, 13, 9]))  # pyrefly: ignore[unsupported-operation]
 
 
 def test_backed_modification_sparse(
@@ -354,7 +354,7 @@ def test_backed_modification_sparse(
     assert isinstance(adata.X, np.ndarray)
     adata.X[:, 1] = 0  # Make it a little sparse
     adata.X = sparse_format(adata.X)
-    orig = adata.X.copy()
+    orig = adata.X.copy()  # pyrefly: ignore[missing-attribute]
     assert not adata.isbacked
 
     adata.write(backing_h5ad)

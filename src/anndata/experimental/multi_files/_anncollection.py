@@ -898,7 +898,7 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
         will point to this `.obsm`; otherwise, to `.obsm` of the underlying objects (`adatas`).
         In the latter case, `.obsm` of this object will be `None`.
         """
-        return self._obsm
+        return self._obsm  # pyrefly: ignore[bad-return]
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -929,14 +929,14 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
         if "obsm" in self._view_attrs_keys:
             obsm = (
                 concat_view.obsm.to_dict(use_convert=False)
-                if concat_view.obsm is not None
+                if concat_view.obsm is not None  # pyrefly: ignore[unbound-name]
                 else None
             )
         else:
             obsm = None if self.obsm is None else self.obsm.copy()
 
         obs = self.obs.copy()
-        if "obs" in self._view_attrs_keys and concat_view.obs is not None:
+        if "obs" in self._view_attrs_keys and concat_view.obs is not None:  # pyrefly: ignore[unbound-name]
             for key, value in concat_view.obs.to_dict(use_convert=False).items():
                 obs[key] = value
 

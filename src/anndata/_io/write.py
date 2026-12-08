@@ -77,7 +77,7 @@ def write_csvs(
                 msg = f"Omitting to write {key!r} of type {type(e)}."
                 warn(msg, WriteWarning)
                 continue
-        df.to_csv(
+        df.to_csv(  # pyrefly: ignore[missing-attribute]
             filename,
             sep=sep,
             header=key in {"obs", "var", "obsm", "varm"},
@@ -86,7 +86,7 @@ def write_csvs(
 
 
 @deprecated(
-    Deprecation(
+    Deprecation(  # pyrefly: ignore[bad-argument-type]
         "0.13",
         "Deprecated in favor of other formats, e.g. `write_h5ad`. "
         "Loom isn’t well-maintained and supports only a subset of anndata features.",

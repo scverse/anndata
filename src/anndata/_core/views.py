@@ -113,7 +113,7 @@ class _ViewMixin(_SetItemMixin):
         **kwargs,
     ):
         if view_args is not None:
-            view_args = ElementRef(*view_args)
+            view_args = ElementRef(*view_args)  # pyrefly: ignore[bad-argument-type]
         self._view_args = view_args
         super().__init__(*args, **kwargs)
 
@@ -135,7 +135,7 @@ class ArrayView(_SetItemMixin, np.ndarray):
         arr = np.asanyarray(input_array).view(cls)
 
         if view_args is not None:
-            view_args = ElementRef(*view_args)
+            view_args = ElementRef(*view_args)  # pyrefly: ignore[bad-argument-type]
         arr._view_args = view_args
         return arr
 
@@ -175,7 +175,7 @@ class ArrayView(_SetItemMixin, np.ndarray):
         # it’s a structured array
         return self.dtype.names or ()
 
-    def copy(  # type: ignore[override]
+    def copy(  # pyrefly: ignore[bad-override]
         self, order: Literal["K", "A", "C", "F"] | None = "C"
     ) -> np.ndarray:
         # we want a conventional array
@@ -190,7 +190,7 @@ class ArrayView(_SetItemMixin, np.ndarray):
 # even calling astype on a dask array
 # needs a .compute() call to actually happen.
 # So no construction by view casting like ArrayView
-class DaskArrayView(_SetItemMixin, DaskArray):
+class DaskArrayView(_SetItemMixin, DaskArray):  # pyrefly: ignore[invalid-inheritance]
     def __new__(
         cls,
         input_array: DaskArray,
@@ -206,7 +206,7 @@ class DaskArrayView(_SetItemMixin, DaskArray):
             shape=input_array.shape,
         )
         if view_args is not None:
-            view_args = ElementRef(*view_args)
+            view_args = ElementRef(*view_args)  # pyrefly: ignore[bad-argument-type]
         arr._view_args = view_args
 
         return arr
@@ -226,37 +226,34 @@ class DaskArrayView(_SetItemMixin, DaskArray):
 # Each `copy` below returns the unwrapped type rather than `Self`, which is what
 # https://github.com/scverse/anndata/issues/656 asks for and what
 # `test_deepcopy_subset` checks. scipy declares `copy() -> Self`, so these are
-# genuine Liskov violations that cannot be expressed — hence `[override]`.
-# `csr_matrix` also inherits two incompatible `__mul__`/`__rmul__` (matrix
-# multiplication from `spmatrix`, elementwise from `_spbase`); mypy only reports
-# that for a class with a second base, hence `[misc]`.
-class SparseCSRMatrixView(_ViewMixin, sparse.csr_matrix):  # type: ignore[misc]
-    def copy(self) -> sparse.csr_matrix:  # type: ignore[override]
+# genuine Liskov violations that cannot be expressed — hence `[bad-override]`.
+class SparseCSRMatrixView(_ViewMixin, sparse.csr_matrix):
+    def copy(self) -> sparse.csr_matrix:  # pyrefly: ignore[bad-override]
         return sparse.csr_matrix(self).copy()
 
 
 class SparseCSCMatrixView(_ViewMixin, sparse.csc_matrix):
-    def copy(self) -> sparse.csc_matrix:  # type: ignore[override]
+    def copy(self) -> sparse.csc_matrix:  # pyrefly: ignore[bad-override]
         return sparse.csc_matrix(self).copy()
 
 
 class SparseCSRArrayView(_ViewMixin, sparse.csr_array):
-    def copy(self) -> sparse.csr_array:  # type: ignore[override]
+    def copy(self) -> sparse.csr_array:  # pyrefly: ignore[bad-override]
         return sparse.csr_array(self).copy()
 
 
 class SparseCSCArrayView(_ViewMixin, sparse.csc_array):
-    def copy(self) -> sparse.csc_array:  # type: ignore[override]
+    def copy(self) -> sparse.csc_array:  # pyrefly: ignore[bad-override]
         return sparse.csc_array(self).copy()
 
 
 class CupySparseCSRView(_ViewMixin, CupyCSRMatrix):
-    def copy(self) -> CupyCSRMatrix:  # type: ignore[override]
+    def copy(self) -> CupyCSRMatrix:  # pyrefly: ignore[bad-override]
         return CupyCSRMatrix(self).copy()
 
 
 class CupySparseCSCView(_ViewMixin, CupyCSCMatrix):
-    def copy(self) -> CupyCSCMatrix:  # type: ignore[override]
+    def copy(self) -> CupyCSCMatrix:  # pyrefly: ignore[bad-override]
         return CupyCSCMatrix(self).copy()
 
 
@@ -271,7 +268,7 @@ class CupyArrayView(_ViewMixin, CupyArray):
         arr = cp.asarray(input_array).view(type=cls)
 
         if view_args is not None:
-            view_args = ElementRef(*view_args)
+            view_args = ElementRef(*view_args)  # pyrefly: ignore[bad-argument-type]
         arr._view_args = view_args
         return arr
 
@@ -396,12 +393,12 @@ def as_view_df(
     if remove_unused_categories is None:
         remove_unused_categories = settings.remove_unused_categories
     if remove_unused_categories:
-        from .views import remove_unused_categories as ruc  # shadowed above
+        from .views import remove_unused_categories as ruc  # shadowed above  # pyrefly: ignore[missing-module-attribute]
 
         for col in df.columns:
             if isinstance(df[col].dtype, pd.CategoricalDtype):
                 ruc(df, col)
-    return DataFrameView(df, view_args=view_args)
+    return DataFrameView(df, view_args=view_args)  # pyrefly: ignore[unexpected-keyword]
 
 
 def _as_view_wrap[T](
@@ -442,7 +439,7 @@ if find_spec("awkward") or TYPE_CHECKING:
 
     class AwkwardArrayView(_ViewMixin, AwkArray):
         @property
-        def _view_args(self):
+        def _view_args(self):  # pyrefly: ignore[bad-override]
             """Override _view_args to retrieve the values from awkward arrays parameters.
 
             Awkward arrays cannot be subclassed like other python objects. Instead subclasses need
@@ -471,7 +468,7 @@ if find_spec("awkward") or TYPE_CHECKING:
 
     @_as_view_dispatch.register
     def as_view_awkarray(array: AwkArray, view_args: ViewArgs, /) -> AwkArray:
-        parent, attrname, keys = ElementRef(*view_args)
+        parent, attrname, keys = ElementRef(*view_args)  # pyrefly: ignore[bad-argument-type]
         parent_key = f"target-{id(parent)}"
         _registry[parent_key] = parent
         # TODO: See https://github.com/scverse/anndata/pull/647#discussion_r963494798_ for more details and
@@ -532,13 +529,13 @@ def _resolve_idx_array_api(
     if xp.isdtype(old.dtype, "bool"):
         if xp.isdtype(new.dtype, "bool"):
             n = known_dim(old.shape[0])
-            selected = xp.nonzero(old)[0][new]  # type: ignore[arg-type, index]  # https://github.com/data-apis/array-api-compat/issues/485
+            selected = xp.nonzero(old)[0][new]  # pyrefly: ignore[bad-argument-type, bad-index]  # https://github.com/data-apis/array-api-compat/issues/485
             return xp.any(
                 xp.arange(n)[:, None] == selected[None, :],
                 axis=1,
             )
-        old = xp.nonzero(old)[0]  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
-    return old[new]
+        old = xp.nonzero(old)[0]  # pyrefly: ignore[bad-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
+    return old[new]  # pyrefly: ignore[bad-index]
 
 
 @_resolve_idx.register(np.ndarray)

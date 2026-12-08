@@ -43,7 +43,7 @@ def test_create_delete(
             if attr == "X"
             else {attr: dict(a=file["a"]), "shape": x.shape}
         )
-        adata = AnnData(**kw)
+        adata = AnnData(**kw)  # pyrefly: ignore[bad-argument-type]
     elif assign == "assign":
         adata = AnnData(shape=x.shape)
         if attr == "X":

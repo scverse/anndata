@@ -576,8 +576,8 @@ def test_slicing_pd(cls: Callable[[pd.Series], Index1D]):
     )
     df = pd.DataFrame(dict(a=["1", "2", "2"]))
     df1 = pd.DataFrame(dict(b=["1", "2"]))
-    assert adata[cls(df["a"]) == "2"].X.tolist() == [[3, 4], [5, 6]]  # type: ignore[union-attr]
-    assert adata[:, cls(df1["b"]) == "2"].X.tolist() == [[2], [4], [6]]  # type: ignore[union-attr]
+    assert adata[cls(df["a"]) == "2"].X.tolist() == [[3, 4], [5, 6]]  # pyrefly: ignore[missing-attribute]
+    assert adata[:, cls(df1["b"]) == "2"].X.tolist() == [[2], [4], [6]]  # pyrefly: ignore[missing-attribute]
 
 
 def test_strings_to_categoricals() -> None:
@@ -706,7 +706,7 @@ def test_rename_categories() -> None:
         adata.rename_categories("cat_anno", new_categories)
 
     assert list(adata.obs["cat_anno"].cat.categories) == new_categories
-    assert list(adata.uns["tool"]["cat_array"].dtype.names) == new_categories
+    assert list(adata.uns["tool"]["cat_array"].dtype.names) == new_categories  # pyrefly: ignore[bad-argument-type]
 
 
 def test_pickle() -> None:
@@ -928,7 +928,7 @@ def test_transpose_errors_with_backed_arrays(
     else:
         raw_array = elem
 
-    adata = AnnData(**({"X": raw_array} if in_x else {"layers": {"test": raw_array}}))
+    adata = AnnData(**({"X": raw_array} if in_x else {"layers": {"test": raw_array}}))  # pyrefly: ignore[bad-argument-type]
 
     with pytest.raises(ValueError, match=r"Cannot transpose anndata object"):
         adata.transpose()
@@ -938,8 +938,8 @@ def test_transpose_errors_with_backed_arrays(
 
 
 def test_protocol_compatibility(adata: AnnData) -> None:
-    # annotated assignments are checked by mypy, the asserts at runtime
-    a: AnnDataLike = adata
+    # annotated assignments are checked by pyrefly, the asserts at runtime
+    a: AnnDataLike = adata  # pyrefly: ignore[bad-assignment]
     assert isinstance(a, AnnDataLike)
     m: AnnDataLikeMetadataOnly = adata
     assert isinstance(m, AnnDataLikeMetadataOnly)
