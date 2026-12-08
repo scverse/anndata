@@ -15,7 +15,7 @@
                             "prefixItems": [
                                 { "const": "layers" },
                                 { "type": ["string", "null"] },
-                                { "type": ["string", "null"] },
+                                { "type": ["string", "integer", "null"] },
                                 { "const": null }
                             ]
                         },
@@ -24,7 +24,7 @@
                                 { "const": "layers" },
                                 { "type": ["string", "null"] },
                                 { "const": null },
-                                { "type": ["string", "null"] }
+                                { "type": ["string", "integer", "null"] }
                             ]
                         }
                     ]
@@ -68,7 +68,7 @@
                             "prefixItems": [
                                 { "enum": ["obsp", "varp"] },
                                 { "type": "string" },
-                                { "type": ["string", "null"] },
+                                { "type": ["string", "integer", "null"] },
                                 { "const": null }
                             ]
                         },
@@ -77,7 +77,7 @@
                                 { "enum": ["obsp", "varp"] },
                                 { "type": "string" },
                                 { "const": null },
-                                { "type": ["string", "null"] }
+                                { "type": ["string", "integer", "null"] }
                             ]
                         }
                     ]

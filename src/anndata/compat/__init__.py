@@ -475,6 +475,8 @@ def _clean_uns(adata: AnnData) -> None:
     Compat function for when categorical keys were stored in uns.
     This used to be buggy because when storing categorical columns in obs and var with
     the same column name, only one `<colname>_categories` is retained.
+
+    Still needed for scanpy<1.13.1’s pre-0.7 `pbmc3k_processed` dataset.
     """
     k_to_delete = set()
     for cats_name, cats in adata.uns.items():
@@ -538,7 +540,8 @@ def _safe_transpose(x: AlignedArray) -> InMemoryArray | XDataArray:
     """
     from ..typing import _is_in_memory
 
-    if isinstance(x, DaskArray) and sps.issparse(x._meta):
+    sparse_types = sps.spmatrix | sps.sparray | CupySparseMatrix
+    if isinstance(x, DaskArray) and isinstance(x._meta, sparse_types):
         return _transpose_by_block(x)
     if _is_in_memory(x) or isinstance(x, XDataArray):
         return x.T

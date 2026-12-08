@@ -3,16 +3,18 @@ from __future__ import annotations
 from contextlib import contextmanager
 from functools import partial, singledispatch
 from pathlib import Path
-from typing import TYPE_CHECKING, overload
+from typing import TYPE_CHECKING, cast, overload
 
 import h5py
 import numpy as np
 import pandas as pd
 import zarr
-from scipy import sparse
+from zarr.registry import get_ndbuffer_class
 
 import anndata as ad
+from anndata import compat
 from anndata._core.file_backing import filename, get_elem_name
+from anndata._core.sparse_dataset import BackedSparseMatrix, get_np_module, is_gpu
 from anndata._core.xarray import DS_UNNAMED_INDEX_NAME, Dataset2D, requires_xarray
 from anndata._io.utils import DfChild, df_children, read_df_index
 from anndata.compat import ZARR_3_2, DaskArray, XDataset, XVariable, pandas_as_str
@@ -67,6 +69,10 @@ def maybe_open_h5(
 _DEFAULT_STRIDE = 1000
 
 
+def _gpu_meta() -> bool:
+    return is_gpu() and compat.is_cupy_importable() and get_np_module().is_available()
+
+
 def compute_chunk_layout_for_axis_size(
     chunk_axis_size: int, full_axis_size: int
 ) -> tuple[int, ...]:
@@ -86,7 +92,7 @@ def make_dask_chunk(
     path_or_sparse_dataset: Path | CSRDataset | CSCDataset,
     elem_name: str,
     block_info: BlockInfo | None = None,
-) -> CSMatrix | CSArray | CupyCSMatrix | NDArrayLike:
+) -> CSMatrix | CSArray | CupyCSMatrix | np.typing.NDArray:
     if block_info is None:
         msg = "Block info is required"
         raise ValueError(msg)
@@ -97,8 +103,8 @@ def make_dask_chunk(
 
 
 def _compute_chunk(
-    f: h5py.File | zarr.Array | CSRDataset | CSCDataset, block_info: BlockInfo
-) -> CSMatrix | CSArray | CupyCSMatrix | NDArrayLike:
+    f: h5py.File | CSRDataset | CSCDataset, block_info: BlockInfo
+) -> CSMatrix | CSArray | CupyCSMatrix | np.typing.NDArray:
     # See https://github.com/scverse/anndata/pull/2005 for why
     # should_cache_indptr is False.
     # The purpose of caching the indptr was when the dataset is reused
@@ -114,14 +120,14 @@ def _compute_chunk(
         slice(start, stop) for start, stop in block_info[None]["array-location"]
     )
     # dense datasets can be 1D, sparse ones are always 2D
-    rv = mtx[idx] if isinstance(mtx, h5py.Dataset | zarr.Array) else mtx[idx[0], idx[1]]
+    rv = mtx[idx] if isinstance(mtx, h5py.Dataset) else mtx[idx[0], idx[1]]
     if TYPE_CHECKING:  # annotation bug: indexing with slices never returns a scalar
-        assert not isinstance(rv, int | float | complex | bytes | str | np.generic)
+        assert not isinstance(rv, int | float)
     return rv
 
 
 @singledispatch
-def get_chunksize(obj: object) -> tuple[int, ...] | None:
+def get_chunksize(obj: object) -> tuple[int, ...]:
     if hasattr(obj, "chunks"):
         return obj.chunks
     msg = "object of type {type(obj)} has no recognized chunks"
@@ -174,7 +180,7 @@ def read_sparse_as_dask(
     chunk_layout = (
         (chunks_minor, chunks_major) if is_csc else (chunks_major, chunks_minor)
     )
-    memory_format = sparse.csc_matrix if is_csc else sparse.csr_matrix
+    memory_format = BackedSparseMatrix.memory_class(csr=not is_csc, gpu=_gpu_meta())
     make_chunk = partial(make_dask_chunk, path_or_sparse_dataset, elem_name)
     da_mtx = da.map_blocks(
         make_chunk,
@@ -250,24 +256,43 @@ def read_zarr_array(
     _reader: LazyReader,
     chunks: tuple[int | None, ...] | None = None,
 ) -> DaskArray:
+    return zarr_as_dask(elem, chunks=chunks)
+
+
+def zarr_as_dask(
+    z: zarr.Array, chunks: tuple[int | None, ...] | None = None
+) -> DaskArray:
+    """`da.from_zarr` for any chunk grid, chunked like storage (shards if any) by default.
+
+    `da.from_zarr` / `da.from_array` read `.chunks` and `.shards`,
+    which zarr refuses for rectilinear chunk grids.
+    """
+    # TODO: use `da.from_zarr` / `da.from_array` once the minimum dask has dask/dask#12841
     import dask.array as da
+    from dask.array.utils import meta_from_array
 
     if chunks is not None:
-        layout = da.core.normalize_chunks(chunks, elem.shape)
+        layout = da.core.normalize_chunks(chunks, z.shape)
     elif ZARR_3_2:
         # TODO: drop `or (0,)` once the minimum zarr has zarr-developers/zarr-python#4714
-        layout = tuple(s or (0,) for s in elem.write_chunk_sizes)
+        layout = tuple(s or (0,) for s in z.write_chunk_sizes)
     else:
         layout = da.core.normalize_chunks(
-            elem.chunks if elem.shards is None else elem.shards, elem.shape
+            z.chunks if z.shards is None else z.shards, z.shape
         )
-    # `da.from_zarr` reads `.chunks`, which zarr refuses for rectilinear grids
-    return da.map_blocks(
-        partial(_compute_chunk, elem),
-        dtype=elem.dtype,
-        chunks=layout,
-        meta=np.array([], dtype=elem.dtype),
+    meta = (
+        get_ndbuffer_class().empty((0,) * z.ndim, z.dtype).as_ndarray_like()
+        if not is_gpu() or _gpu_meta()
+        else meta_from_array(z)  # what `da.from_zarr` infers
     )
+    return da.map_blocks(
+        partial(_read_zarr_block, z), dtype=z.dtype, chunks=layout, meta=meta
+    )
+
+
+def _read_zarr_block(z: zarr.Array, block_info: BlockInfo) -> NDArrayLike:
+    idx = tuple(slice(*loc) for loc in block_info[None]["array-location"])
+    return cast("NDArrayLike", z[idx])  # slices never return a scalar
 
 
 def _gen_xarray_dict_iterator_from_elems(

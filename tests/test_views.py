@@ -754,6 +754,9 @@ def test_viewness_propagation_nan():
     assert not isinstance(v, ArrayView), type(v).mro()
     # this used to break
     v[np.isnan(v)] = 0
+    # full reductions return scalars, not 0-d arrays
+    assert isinstance(adata.X.min(), np.generic), type(adata.X.min()).mro()
+    assert isinstance(np.nanmax(adata.X), np.generic)
 
 
 def test_viewness_propagation_allclose(adata):
