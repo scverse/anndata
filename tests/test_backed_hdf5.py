@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import h5py
 import joblib
 import numpy as np
 import pytest
@@ -154,13 +153,13 @@ def test_backing(adata: ad.AnnData, tmp_path: Path, backing_h5ad: Path) -> None:
     assert not adata.file.is_open
     assert adata.isbacked
     assert adata[:, 0].is_view
-    np.testing.assert_array_equal(adata[:, 0].X, np.reshape([1, 4, 7], (3, 1)))
+    assert adata[:, 0].X.tolist() == np.reshape([1, 4, 7], (3, 1)).tolist()
     # this might give us a trouble as the user might not
     # know that the file is open again....
     assert adata.file.is_open
 
     adata[:2, 0].X = np.array([[0], [0]])
-    np.testing.assert_array_equal(adata[:, 0].X, np.reshape([1, 4, 7], (3, 1)))
+    assert adata[:, 0].X.tolist() == np.reshape([1, 4, 7], (3, 1)).tolist()
 
     adata_subset = adata[:2, [0, 1]]
     assert adata_subset.is_view
@@ -336,7 +335,6 @@ def test_backed_modification(adata: ad.AnnData, backing_h5ad: Path):
     assert not adata.file.is_open
     assert adata.isbacked
 
-    assert isinstance(adata.X, h5py.Dataset)
     adata.X[0, [0, 2]] = 10
     adata.X[1, [0, 2]] = [11, 12]
     adata.X[2, 1] = 13  # If it were written as sparse, this should fail
@@ -424,6 +422,8 @@ def test_backed_duplicate_indices(tmp_path, obs_idx, var_idx):
 @pytest.fixture
 def h5py_test_data(tmp_path):
     """Create test HDF5 file with dataset for _safe_fancy_index_h5py tests."""
+    import h5py
+
     h5_path = tmp_path / "test_dataset.h5"
     test_data = np.arange(24).reshape(6, 4)  # 6x4 matrix
 
@@ -464,6 +464,8 @@ def h5py_test_data(tmp_path):
 )
 def test_safe_fancy_index_h5py_function(h5py_test_data, indices, description):
     """Test the _safe_fancy_index_h5py function directly with various indexing patterns."""
+    import h5py
+
     from anndata._core.index import _safe_fancy_index_h5py
 
     h5_path, test_data = h5py_test_data

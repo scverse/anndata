@@ -993,8 +993,8 @@ def inner_concat_aligned_mapping(
     *,
     reindexers=None,
     index=None,
-    axis: Literal[0, 1] = 0,
-    concat_axis: Literal[0, 1] | None = None,
+    axis=0,
+    concat_axis=None,
     force_lazy: bool = False,
 ):
     if concat_axis is None:
@@ -1135,8 +1135,8 @@ def outer_concat_aligned_mapping(
     *,
     reindexers=None,
     index=None,
-    axis: Literal[0, 1] = 0,
-    concat_axis: Literal[0, 1] | None = None,
+    axis=0,
+    concat_axis=None,
     fill_value=None,
     force_lazy: bool = False,
 ):
