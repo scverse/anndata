@@ -674,7 +674,7 @@ def write_basic_dask_dask_dense(
             and "chunks" not in dataset_kwargs
             and da.core._check_regular_chunks(elem.chunks)
         ):
-            dask_chunks = tuple(max(int(c), 1) for c in elem.chunksize)  # pyrefly: ignore[missing-attribute]
+            dask_chunks = tuple(max(int(c), 1) for c in elem.chunksize)
             # without sharding, zarr chunks must still align with dask chunks
             # so that no two dask tasks write to the same zarr chunk - chunks being None triggers that.
             zarr_chunks = None

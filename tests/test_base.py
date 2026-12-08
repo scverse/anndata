@@ -706,7 +706,7 @@ def test_rename_categories() -> None:
         adata.rename_categories("cat_anno", new_categories)
 
     assert list(adata.obs["cat_anno"].cat.categories) == new_categories
-    assert list(adata.uns["tool"]["cat_array"].dtype.names) == new_categories  # pyrefly: ignore[bad-argument-type]
+    assert adata.uns["tool"]["cat_array"].dtype.names == tuple(new_categories)
 
 
 def test_pickle() -> None:
@@ -928,7 +928,10 @@ def test_transpose_errors_with_backed_arrays(
     else:
         raw_array = elem
 
-    adata = AnnData(**({"X": raw_array} if in_x else {"layers": {"test": raw_array}}))  # pyrefly: ignore[bad-argument-type]
+    kwargs: dict[str, Any] = (
+        {"X": raw_array} if in_x else {"layers": {"test": raw_array}}
+    )
+    adata = AnnData(**kwargs)
 
     with pytest.raises(ValueError, match=r"Cannot transpose anndata object"):
         adata.transpose()
@@ -939,7 +942,7 @@ def test_transpose_errors_with_backed_arrays(
 
 def test_protocol_compatibility(adata: AnnData) -> None:
     # annotated assignments are checked by pyrefly, the asserts at runtime
-    a: AnnDataLike = adata  # pyrefly: ignore[bad-assignment]
+    a: AnnDataLike = adata
     assert isinstance(a, AnnDataLike)
     m: AnnDataLikeMetadataOnly = adata
     assert isinstance(m, AnnDataLikeMetadataOnly)

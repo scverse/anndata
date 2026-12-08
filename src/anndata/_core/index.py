@@ -129,7 +129,7 @@ def _from_str(indexer: str, index: pd.Index) -> int | slice | NDArray[np.bool_]:
     return index.get_loc(indexer)
 
 
-@_gen_anndata_index.register(XDataArray)  # pyrefly: ignore[bad-singledispatch-register]
+@_gen_anndata_index.register(XDataArray)
 def _from_xarray(indexer: XDataArray, index: pd.Index) -> np.ndarray:
     if isinstance(indexer.data, DaskArray):
         return indexer.data.compute()

@@ -448,13 +448,13 @@ def gen_adata(  # noqa: PLR0913
     obsp = dict(
         array=xp.asarray(random_state.random((M, M))),
         sparse=sparse.random(M, M, format=sparse_fmt, random_state=random_state),
+        sparse_array=_gen_sparse_array((M, M), sparse_fmt, random_state),
     )
-    obsp["sparse_array"] = _gen_sparse_array((M, M), sparse_fmt, random_state)  # pyrefly: ignore[bad-assignment]
     varp = dict(
         array=xp.asarray(random_state.random((N, N))),
         sparse=sparse.random(N, N, format=sparse_fmt, random_state=random_state),
+        sparse_array=_gen_sparse_array((N, N), sparse_fmt, random_state),
     )
-    varp["sparse_array"] = _gen_sparse_array((N, N), sparse_fmt, random_state)  # pyrefly: ignore[bad-assignment]
     uns = dict(
         O_recarray=gen_vstr_recarray(N, 5),
         nested=dict(

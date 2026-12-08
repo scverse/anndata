@@ -24,7 +24,7 @@ from anndata.utils import asarray
 if TYPE_CHECKING:
     from collections.abc import Collection
     from pathlib import Path
-    from typing import Literal
+    from typing import Any, Literal
 
     from anndata._types import Join_T
 
@@ -152,7 +152,7 @@ def test_anndatas(
     _, off_axis_name = _resolve_axis(off_axis)
     random_axes = {0, 1} if reindex else {axis}
     sparse_fmt: Literal["csr", "csc"] = "csr" if axis == 0 else "csc"
-    kw = (
+    kw: dict[str, Any] = (
         GEN_ADATA_OOC_CONCAT_ARGS
         if not reindex
         else dict(
@@ -171,7 +171,7 @@ def test_anndatas(
             sparse_fmt=sparse_fmt,
             obs_dtypes=[pd.CategoricalDtype(ordered=False)],
             var_dtypes=[pd.CategoricalDtype(ordered=False)],
-            **kw,  # pyrefly: ignore[bad-argument-type]
+            **kw,
         )
         # ensure some names overlap, others do not, for the off-axis so that inner/outer is properly tested
         off_names = getattr(a, f"{off_axis_name}_names").array.copy()

@@ -35,7 +35,7 @@ from anndata._core.views import (
     SparseCSRMatrixView,
 )
 from anndata._warnings import ImplicitModificationWarning
-from anndata.compat import DaskArray, XDataArray
+from anndata.compat import CSArray, CSMatrix, DaskArray, XDataArray
 from anndata.tests.helpers import (
     BASE_MATRIX_PARAMS,
     CUPY_MATRIX_PARAMS,
@@ -57,7 +57,6 @@ if TYPE_CHECKING:
     from types import EllipsisType, FunctionType
     from typing import Any, Literal
 
-    from anndata.compat import CSArray, CSMatrix
     from anndata.typing import Index
 
 
@@ -87,7 +86,7 @@ subset_func2 = subset_func
 
 
 class NDArraySubclass(np.ndarray):
-    def view(self, dtype=None, typ=None):  # pyrefly: ignore[bad-override]
+    def view(self, dtype=None, type=None):
         return self
 
 
@@ -828,20 +827,22 @@ def test_view_mixin_copies_data(adata, array_type: type, attr):
 
     view = adata[:50]
     arr_view = view.X if attr == "X" else getattr(view, attr)["arr"]
-    arr_view_copy = arr_view.copy()  # pyrefly: ignore[missing-attribute]
 
-    if sparse.issparse(X):
-        assert not np.shares_memory(arr_view.indices, arr_view_copy.indices)  # pyrefly: ignore[missing-attribute]
-        assert not np.shares_memory(arr_view.indptr, arr_view_copy.indptr)  # pyrefly: ignore[missing-attribute]
-        assert not np.shares_memory(arr_view.data, arr_view_copy.data)  # pyrefly: ignore[missing-attribute]
+    if isinstance(arr_view, CSMatrix | CSArray):
+        arr_view_copy = arr_view.copy()
+        assert not np.shares_memory(arr_view.indices, arr_view_copy.indices)
+        assert not np.shares_memory(arr_view.indptr, arr_view_copy.indptr)
+        assert not np.shares_memory(arr_view.data, arr_view_copy.data)
 
         arr_view_copy.data[0] = -5
-        assert not np.array_equal(arr_view_copy.data, arr_view.data)  # pyrefly: ignore[missing-attribute]
+        assert not np.array_equal(arr_view_copy.data, arr_view.data)
     else:
+        assert isinstance(arr_view, np.ndarray)
+        arr_view_copy = arr_view.copy()
         assert not np.shares_memory(arr_view, arr_view_copy)
 
         arr_view_copy[0, 0] = -5
-        assert not np.array_equal(arr_view_copy, arr_view)  # pyrefly: ignore[bad-argument-type]
+        assert not np.array_equal(arr_view_copy, arr_view)
 
 
 def test_copy_X_dtype():
@@ -1129,13 +1130,13 @@ def test_double_index_jax(*, to_bool: bool, mixed: bool) -> None:
     subset = [0, 1, 3, 4]
     v1 = adata[subset, :]
     subset1 = jnp.array([0, 1, 2, 3, 4, 5])
-    subset2 = (np_mod := (np if mixed else jnp)).array(subset)
+    subset2 = (np if mixed else jnp).array(subset)
     if to_bool:
-        bool_mask = np_mod.zeros(6).astype("bool")
         if mixed:
+            bool_mask = np.zeros(6).astype("bool")
             bool_mask[subset2] = True
         else:
-            bool_mask = bool_mask.at[subset2].set(True)  # noqa: PD008  # pyrefly: ignore[missing-attribute]
+            bool_mask = jnp.zeros(6).astype("bool").at[subset2].set(True)  # noqa: PD008
         v2 = adata[jnp.zeros(10).astype("bool").at[subset1].set(True), :][bool_mask, :]  # noqa: PD008
     else:
         v2 = adata[subset1, :][subset2, :]

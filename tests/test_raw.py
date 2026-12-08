@@ -84,7 +84,7 @@ def test_raw_set_error(adata_raw: ad.AnnData) -> None:
 
 
 def test_raw_of_view(adata_raw: ad.AnnData):
-    adata_view = adata_raw[adata_raw.obs["oanno1"] == "cat2"]  # pyrefly: ignore[bad-index]
+    adata_view = adata_raw[adata_raw.obs["oanno1"] == "cat2"]
     assert adata_view.raw is not None
     assert asarray(adata_view.raw.X).tolist() == [
         [4, 5, 6],

@@ -178,7 +178,9 @@ else:
             return "mock zappy.base.ZappyArray"
 
 
-if TYPE_CHECKING or find_spec("dask"):
+if TYPE_CHECKING:
+    from dask.array.core import Array as DaskArray
+elif find_spec("dask"):
     from dask.array import Array as DaskArray
 else:
     DaskArray = type("Array", (), dict(__module__="dask.array"))
@@ -519,7 +521,7 @@ def _move_adj_mtx(d: dict[str, Any]) -> None:  # any: old compat API
 def _transpose_by_block(dask_array: DaskArray) -> DaskArray:
     import dask.array as da
 
-    b = dask_array.blocks  # pyrefly: ignore[missing-attribute]
+    b = dask_array.blocks
     b_raveled = b.ravel()
     block_layout = np.zeros(b.shape, dtype=object)
 

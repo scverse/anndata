@@ -76,7 +76,7 @@ def _copy_array(
     if isinstance(a, SupportsArrayApiBase):
         # the array API standard has no `.copy()`, e.g. `torch.Tensor` lacks it
         return a.__array_namespace__().asarray(a, copy=True)  # pyrefly: ignore[bad-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
-    return a.copy()  # pyrefly: ignore[missing-attribute]
+    return a.copy()
 
 
 def _on_disk_x(

@@ -18,7 +18,8 @@ def test_transpose_orig() -> None:
     adata1 = adata.T
     adata1.uns["test123"] = 1
     assert "test123" in adata.uns
-    assert_equal(adata1.X.shape, (3, 5))  # pyrefly: ignore[missing-attribute]
+    assert adata1.X is not None
+    assert_equal(adata1.X.shape, (3, 5))
     assert_equal(adata1.obsp.keys(), adata.varp.keys())
 
 

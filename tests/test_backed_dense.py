@@ -15,7 +15,7 @@ from anndata.tests.helpers import assert_equal, open_store
 
 if TYPE_CHECKING:
     from pathlib import Path
-    from typing import Literal
+    from typing import Any, Literal
 
     from zarr.storage import MemoryStore
 
@@ -38,12 +38,12 @@ def test_create_delete(
 
     # initialize (and if applicable, assign)
     if assign == "init":
-        kw = (
+        kw: dict[str, Any] = (
             dict(X=file["a"])
             if attr == "X"
             else {attr: dict(a=file["a"]), "shape": x.shape}
         )
-        adata = AnnData(**kw)  # pyrefly: ignore[bad-argument-type]
+        adata = AnnData(**kw)
     elif assign == "assign":
         adata = AnnData(shape=x.shape)
         if attr == "X":

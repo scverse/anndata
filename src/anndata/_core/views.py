@@ -73,7 +73,7 @@ def view_update(adata_view: AnnData, attr_name: str, keys: tuple[str, ...]):
 if TYPE_CHECKING:
 
     class _SupportsSetItem:
-        def __setitem__(self, idx: object, value: object) -> None: ...
+        def __setitem__(self, idx: object, value: object, /) -> None: ...
 
 else:
     _SupportsSetItem = object
@@ -92,7 +92,7 @@ class _SetItemMixin(_SupportsSetItem):
 
     _view_args: ElementRef | None
 
-    def __setitem__(self, idx: object, value: object) -> None:
+    def __setitem__(self, idx: object, value: object, /) -> None:
         if self._view_args is None:
             super().__setitem__(idx, value)
         else:
@@ -190,7 +190,7 @@ class ArrayView(_SetItemMixin, np.ndarray):
 # even calling astype on a dask array
 # needs a .compute() call to actually happen.
 # So no construction by view casting like ArrayView
-class DaskArrayView(_SetItemMixin, DaskArray):  # pyrefly: ignore[invalid-inheritance]
+class DaskArrayView(_SetItemMixin, DaskArray):
     def __new__(
         cls,
         input_array: DaskArray,

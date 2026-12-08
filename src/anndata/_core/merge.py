@@ -48,6 +48,7 @@ if TYPE_CHECKING:
         Sequence,
     )
     from pathlib import Path
+    from typing import Any
 
     import zarr
     from numpy.typing import NDArray
@@ -626,7 +627,7 @@ class Reindexer:
         # This prevents 0's from being stored explicitly in the sparse matrices when outer joining, for example (see below).
         if (
             is_sparse_sub := isinstance(el._meta, CSArray | CSMatrix | CupyCSMatrix)
-            and el.chunksize[minor_axis := int(el._meta.format == "csr")]  # pyrefly: ignore[missing-attribute]
+            and el.chunksize[minor_axis := int(el._meta.format == "csr")]
             == el.shape[minor_axis]
             and axis == minor_axis
             and is_outer
@@ -657,7 +658,7 @@ class Reindexer:
             # TODO: Remove this condition once https://github.com/dask/dask/pull/12078 is released
             if is_sparse_sub and np.isscalar(fill_value):
                 fill_value = np.array([[fill_value]])  # pyrefly: ignore[bad-assignment]
-            sub_el[make_slice(indexer == -1, axis, len(shape))] = fill_value  # pyrefly: ignore[unsupported-operation]
+            sub_el[make_slice(indexer == -1, axis, len(shape))] = fill_value
 
         return sub_el
 
@@ -992,8 +993,8 @@ def inner_concat_aligned_mapping(
     *,
     reindexers=None,
     index=None,
-    axis=0,
-    concat_axis=None,
+    axis: Literal[0, 1] = 0,
+    concat_axis: Literal[0, 1] | None = None,
     force_lazy: bool = False,
 ):
     if concat_axis is None:
@@ -1006,7 +1007,7 @@ def inner_concat_aligned_mapping(
             cur_reindexers = gen_inner_reindexers(
                 els,
                 new_index=index,
-                axis=concat_axis,  # pyrefly: ignore[bad-argument-type]
+                axis=concat_axis,
             )
         else:
             cur_reindexers = reindexers
@@ -1134,8 +1135,8 @@ def outer_concat_aligned_mapping(
     *,
     reindexers=None,
     index=None,
-    axis=0,
-    concat_axis=None,
+    axis: Literal[0, 1] = 0,
+    concat_axis: Literal[0, 1] | None = None,
     fill_value=None,
     force_lazy: bool = False,
 ):
@@ -1171,7 +1172,7 @@ def outer_concat_aligned_mapping(
                 if not_missing(el)
                 else missing_element(
                     n,
-                    axis=concat_axis,  # pyrefly: ignore[bad-argument-type]
+                    axis=concat_axis,
                     els=els,
                     fill_value=fill_value,
                     off_axis_size=off_axis_size,
@@ -1903,7 +1904,7 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
             "not concatenating `.raw` attributes."
         )
         warn(msg, UserWarning)
-    return AnnData(**{  # pyrefly: ignore[bad-argument-type]
+    kwargs: dict[str, Any] = {
         "layers": layers,
         axis_name: concat_annot,
         alt_axis_name: alt_annot,
@@ -1913,4 +1914,5 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
         f"{alt_axis_name}p": alt_pairwise,
         "uns": uns,
         "raw": raw,
-    })
+    }
+    return AnnData(**kwargs)
