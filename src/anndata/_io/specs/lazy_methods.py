@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import partial, singledispatch
 from pathlib import Path
 from typing import TYPE_CHECKING, overload
@@ -24,6 +25,9 @@ from .registry import _LAZY_REGISTRY, IOSpec, read_elem
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
     from typing import Any, Final, Literal
+
+    from zarr.core.buffer import NDArrayLikeOrScalar
+    from zarr.core.indexing import Selection
 
     from anndata.abc import CSCDataset, CSRDataset
     from anndata.experimental.backed._lazy_arrays import CategoricalArray, MaskedArray
@@ -258,39 +262,38 @@ def read_zarr_array(
 
 
 def zarr_as_dask(
-    z: zarr.Array, chunks: tuple[int | None, ...] | None = None
+    z: zarr.Array,
+    chunks: tuple[int | None, ...] | tuple[tuple[int, ...], ...] | None = None,
 ) -> DaskArray:
-    """`da.from_zarr` for any chunk grid, chunked like storage (shards if any) by default.
-
-    `da.from_zarr` / `da.from_array` read `.chunks` and `.shards`,
-    which zarr refuses for rectilinear chunk grids.
-    """
-    # TODO: use `da.from_zarr` / `da.from_array` once the minimum dask has dask/dask#12841
+    """`da.from_zarr` for any chunk grid, chunked like storage (shards if any) by default."""
     import dask.array as da
-    from dask.array.utils import meta_from_array
 
-    if chunks is not None:
-        layout = da.core.normalize_chunks(chunks, z.shape)
-    elif ZARR_3_2:
+    if chunks is None and ZARR_3_2:
         # TODO: drop `or (0,)` once the minimum zarr has zarr-developers/zarr-python#4714
-        layout = tuple(s or (0,) for s in z.write_chunk_sizes)
-    else:
-        layout = da.core.normalize_chunks(
-            z.chunks if z.shards is None else z.shards, z.shape
-        )
+        chunks = tuple(s or (0,) for s in z.write_chunk_sizes)
+    elif chunks is None:
+        chunks = z.chunks if z.shards is None else z.shards
     meta = (
         get_ndbuffer_class().empty((0,) * z.ndim, z.dtype).as_ndarray_like()
         if not is_gpu() or _gpu_meta()
-        else meta_from_array(z)  # what `da.from_zarr` infers
+        else None  # as `da.from_zarr`
     )
-    return da.map_blocks(
-        lambda block_info: z[
-            tuple(slice(*loc) for loc in block_info[None]["array-location"])
-        ],
-        dtype=z.dtype,
-        chunks=layout,
-        meta=meta,
-    )
+    # TODO: pass `z` once the minimum dask has dask/dask#12841
+    x = _WithoutChunks(z, z.shape, z.dtype, z.ndim)
+    return da.from_array(x, chunks=chunks, meta=meta)
+
+
+@dataclass(frozen=True)
+class _WithoutChunks:
+    """`zarr.Array` minus `.chunks` / `.shards`, which `da.from_array` reads but zarr refuses for rectilinear grids."""
+
+    z: zarr.Array
+    shape: tuple[int, ...]
+    dtype: np.dtype
+    ndim: int
+
+    def __getitem__(self, selection: Selection) -> NDArrayLikeOrScalar:
+        return self.z[selection]
 
 
 def _gen_xarray_dict_iterator_from_elems(
