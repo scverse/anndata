@@ -12,6 +12,7 @@ on:
 env:
   PYTEST_ADDOPTS: "-v --color=yes"
   FORCE_COLOR: "1"
+  ANNDATA_GPU_CI: "1" # see hatch.toml
 
 permissions: {}
 
@@ -71,24 +72,19 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Use the Python version of the stable test environment
-        run: |
-          python=$(env -u FORCE_COLOR uvx hatch env show --json | jq -er '."hatch-test.stable".python')
-          echo "UV_PYTHON=$python" | tee -a "$GITHUB_ENV"
-
       - name: Install AnnData
         run: |
-          uv venv
-          uv pip install -e ".[cu13]" --group=test --group=test-jax -c ci/constraints.txt
+          uv tool install hatch
+          hatch -v env create hatch-test.stable
 
       - name: Env list
-        run: uv pip list
+        run: hatch run hatch-test.stable:uv pip list
 
       - name: Run tests
         run: |
-          uv run coverage run -m pytest -m "array_api or gpu" -n auto
-          uv run coverage combine
-          uv run coverage xml
+          hatch run hatch-test.stable:run-cov -m "array_api or gpu" -n auto
+          hatch run hatch-test.stable:cov-combine
+          hatch run hatch-test.stable:coverage xml
 
       - uses: codecov/codecov-action@v7.1.1
         with:
