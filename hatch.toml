@@ -40,6 +40,10 @@ env-vars.UV_CONSTRAINT = "ci/constraints.txt"
 # h5py 3.16.0 abi3 wheels (only linux x86_64), PyPI for everything else
 env-vars.UV_INDEX = "https://scverse.org/h5py-abi3-index/simple/"
 env-vars.UV_INDEX_STRATEGY = "unsafe-best-match"
+# GPU CI (TODO: drop the `python` override once cupy has cp315 wheels)
+overrides.env.ANNDATA_GPU_CI.python = "3.14"
+overrides.env.ANNDATA_GPU_CI.features = [ "cu13" ]
+overrides.env.ANNDATA_GPU_CI.dependency-groups = [ "test-jax" ]
 overrides.matrix.deps.env-vars = [
     { if = [ "pre" ], key = "UV_PRERELEASE", value = "allow" },
     { if = [ "pre" ], key = "UV_CONSTRAINT", value = "ci/pre-deps.txt" },
