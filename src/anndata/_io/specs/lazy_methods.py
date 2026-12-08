@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from functools import partial, singledispatch
 from pathlib import Path
-from typing import TYPE_CHECKING, cast, overload
+from typing import TYPE_CHECKING, overload
 
 import h5py
 import numpy as np
@@ -15,13 +15,15 @@ import anndata as ad
 from anndata._core.file_backing import filename, get_elem_name
 from anndata._core.xarray import DS_UNNAMED_INDEX_NAME, Dataset2D, requires_xarray
 from anndata._io.utils import DfChild, df_children, read_df_index
-from anndata.compat import DaskArray, XDataset, XVariable, pandas_as_str
+from anndata.compat import ZARR_3_2, DaskArray, XDataset, XVariable, pandas_as_str
 
 from .registry import _LAZY_REGISTRY, IOSpec, read_elem
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
     from typing import Any, Final, Literal
+
+    from zarr.core.buffer import NDArrayLike
 
     from anndata.abc import CSCDataset, CSRDataset
     from anndata.experimental.backed._lazy_arrays import CategoricalArray, MaskedArray
@@ -84,7 +86,7 @@ def make_dask_chunk(
     path_or_sparse_dataset: Path | CSRDataset | CSCDataset,
     elem_name: str,
     block_info: BlockInfo | None = None,
-) -> CSMatrix | CSArray | CupyCSMatrix | np.typing.NDArray:
+) -> CSMatrix | CSArray | CupyCSMatrix | NDArrayLike:
     if block_info is None:
         msg = "Block info is required"
         raise ValueError(msg)
@@ -95,8 +97,8 @@ def make_dask_chunk(
 
 
 def _compute_chunk(
-    f: h5py.File | CSRDataset | CSCDataset, block_info: BlockInfo
-) -> CSMatrix | CSArray | CupyCSMatrix | np.typing.NDArray:
+    f: h5py.File | zarr.Array | CSRDataset | CSCDataset, block_info: BlockInfo
+) -> CSMatrix | CSArray | CupyCSMatrix | NDArrayLike:
     # See https://github.com/scverse/anndata/pull/2005 for why
     # should_cache_indptr is False.
     # The purpose of caching the indptr was when the dataset is reused
@@ -112,14 +114,14 @@ def _compute_chunk(
         slice(start, stop) for start, stop in block_info[None]["array-location"]
     )
     # dense datasets can be 1D, sparse ones are always 2D
-    rv = mtx[idx] if isinstance(mtx, h5py.Dataset) else mtx[idx[0], idx[1]]
+    rv = mtx[idx] if isinstance(mtx, h5py.Dataset | zarr.Array) else mtx[idx[0], idx[1]]
     if TYPE_CHECKING:  # annotation bug: indexing with slices never returns a scalar
-        assert not isinstance(rv, int | float)
+        assert not isinstance(rv, int | float | complex | bytes | str | np.generic)
     return rv
 
 
 @singledispatch
-def get_chunksize(obj: object) -> tuple[int, ...]:
+def get_chunksize(obj: object) -> tuple[int, ...] | None:
     if hasattr(obj, "chunks"):
         return obj.chunks
     msg = "object of type {type(obj)} has no recognized chunks"
@@ -250,23 +252,22 @@ def read_zarr_array(
 ) -> DaskArray:
     import dask.array as da
 
-    # zarr's chunk-size API covers every chunk grid; `da.from_zarr` reads `.chunks`,
-    # which zarr refuses for rectilinear grids
+    if chunks is not None:
+        layout = da.core.normalize_chunks(chunks, elem.shape)
+    elif ZARR_3_2:
+        # TODO: drop `or (0,)` once the minimum zarr has zarr-developers/zarr-python#4714
+        layout = tuple(s or (0,) for s in elem.write_chunk_sizes)
+    else:
+        layout = da.core.normalize_chunks(
+            elem.chunks if elem.shards is None else elem.shards, elem.shape
+        )
+    # `da.from_zarr` reads `.chunks`, which zarr refuses for rectilinear grids
     return da.map_blocks(
-        partial(_read_zarr_block, elem),
+        partial(_compute_chunk, elem),
         dtype=elem.dtype,
-        chunks=da.core.normalize_chunks(
-            # TODO: drop `or (0,)` once the minimum zarr has zarr-developers/zarr-python#4714
-            chunks or tuple(s or (0,) for s in elem.write_chunk_sizes),
-            elem.shape,
-        ),
+        chunks=layout,
         meta=np.array([], dtype=elem.dtype),
     )
-
-
-def _read_zarr_block(elem: zarr.Array, block_info: BlockInfo) -> np.typing.NDArray:
-    idx = tuple(slice(*loc) for loc in block_info[None]["array-location"])
-    return cast("np.typing.NDArray", elem[idx])  # slices never return a scalar
 
 
 def _gen_xarray_dict_iterator_from_elems(

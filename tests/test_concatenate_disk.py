@@ -17,6 +17,7 @@ from anndata import AnnData, concat
 from anndata._core import merge
 from anndata._core.merge import _resolve_axis
 from anndata._core.sparse_dataset import BaseCompressedSparseDataset
+from anndata.compat import ZARR_3_2
 from anndata.experimental.merge import as_group, concat_on_disk
 from anndata.io import read_elem, write_elem
 from anndata.tests.helpers import assert_equal, gen_adata
@@ -390,6 +391,7 @@ def test_max_loaded_elems_chunks_sparse_x(
     assert max(appended_rows) * n_vars <= max_loaded_elems
 
 
+@pytest.mark.skipif(not ZARR_3_2, reason="rectilinear chunk grids need zarr>=3.2")
 def test_concat_on_disk_rectilinear(tmp_path):
     adatas = [
         AnnData(

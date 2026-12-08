@@ -25,7 +25,7 @@ import anndata as ad
 from anndata._io.specs import _REGISTRY, IOSpec, get_spec
 from anndata._io.specs.registry import IORegistryError
 from anndata.acc import A, AdAcc, MetaAcc
-from anndata.compat import CSArray, CSMatrix, DaskArray, _read_attr
+from anndata.compat import ZARR_3_2, CSArray, CSMatrix, DaskArray, _read_attr
 from anndata.experimental import read_elem_lazy
 from anndata.io import read_elem, write_elem
 from anndata.tests.helpers import (
@@ -1222,6 +1222,7 @@ def test_write_dataframe_column_updates_order(
     pd.testing.assert_frame_equal(cast("pd.DataFrame", read_elem(group)), expected)
 
 
+@pytest.mark.skipif(not ZARR_3_2, reason="rectilinear chunk grids need zarr>=3.2")
 def test_write_rectilinear_zarr_to_h5(tmp_path):
     data = np.arange(20.0).reshape(10, 2)
     g = zarr.open_group(MemoryStore(), mode="w")

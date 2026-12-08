@@ -11,7 +11,7 @@ from zarr.storage import MemoryStore
 
 from anndata import AnnData
 from anndata._core.xarray import Dataset2D
-from anndata.compat import DaskArray
+from anndata.compat import ZARR_3_2, DaskArray
 from anndata.experimental import read_elem_lazy, read_lazy
 from anndata.experimental.backed._io import ANNDATA_ELEMS
 from anndata.io import read_zarr, write_elem, write_zarr
@@ -307,6 +307,7 @@ def test_nullable_string_index_decoding(tmp_path: Path):
         pytest.param(dict(chunks=(1, 2), shards=[[3, 5, 2], [2]]), id="sharded"),
     ],
 )
+@pytest.mark.skipif(not ZARR_3_2, reason="rectilinear chunk grids need zarr>=3.2")
 def test_read_elem_lazy_rectilinear(grid, chunks, expected):
     # e.g. a virtual concatenation of arrays whose last chunks are partial
     g = zarr.open_group(MemoryStore(), mode="w")
@@ -321,13 +322,21 @@ def test_read_elem_lazy_rectilinear(grid, chunks, expected):
 
 
 @pytest.mark.parametrize(
-    "chunks", [(2, 3), [[3, 5, 2], [3]]], ids=["regular", "rectilinear"]
+    "chunks",
+    [
+        pytest.param((2, 3), id="regular"),
+        pytest.param(
+            [[3, 5, 2], [3]],
+            id="rectilinear",
+            marks=pytest.mark.skipif(not ZARR_3_2, reason="needs zarr>=3.2"),
+        ),
+    ],
 )
 def test_read_elem_lazy_zero_length(chunks):
     attrs = {"encoding-type": "array", "encoding-version": "0.2.0"}
     with zarr.config.set({"array.rectilinear_chunks": True}):
-        arr = zarr.create_array(
-            {}, shape=(10, 3), chunks=chunks, dtype="f8", attributes=attrs
+        arr = zarr.open_group(MemoryStore(), mode="w").create_array(
+            "x", shape=(10, 3), chunks=chunks, dtype="f8", attributes=attrs
         )
         arr.resize((0, 3))
         assert read_elem_lazy(arr).chunks == ((0,), (3,))
@@ -335,6 +344,7 @@ def test_read_elem_lazy_zero_length(chunks):
 
 # Consolidated metadata is not yet part of the zarr v3 spec
 @pytest.mark.filterwarnings("ignore:Consolidated metadata is:UserWarning")
+@pytest.mark.skipif(not ZARR_3_2, reason="rectilinear chunk grids need zarr>=3.2")
 def test_read_lazy_rectilinear():
     adata = AnnData(
         np.arange(20.0).reshape(10, 2),

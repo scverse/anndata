@@ -9,19 +9,20 @@ from itertools import pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
+import h5py
 import numpy as np
 import pandas as pd
 import zarr
 
 from .._core.sparse_dataset import BaseCompressedSparseDataset
 from .._write_compat import WriteCompat, WriteFeatures
+from ..compat import ZARR_3_2
 from ..utils import warn
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator
     from typing import Any, Literal
 
-    import h5py
     from pandas.core.dtypes.dtypes import BaseMaskedDtype
 
     from .. import AnnData
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
         _WriteInternal,
     )
     from ..acc import AdAcc, AdRef, DFAcc, MapAcc, RefAcc
+    from ..compat import H5AsTypeView
     from ..types import WriteCompatStr
     from ..typing import RWAble
     from .specs.registry import IOSpec, Writer
@@ -74,15 +76,15 @@ def idx_chunks_along_axis(shape: tuple[int, ...], axis: int, chunk_size: int):
     yield tuple(mutable_idx)
 
 
-def chunk_shape(arr: object) -> tuple[int, ...] | None:
-    """Largest chunk along each axis, or `None` for unchunked arrays.
-
-    Zarr's `.chunks` raises for rectilinear chunk grids, `read_chunk_sizes` covers every grid.
-    """
+def chunk_shape(arr: _ArrayStorageType | H5AsTypeView) -> tuple[int, ...] | None:
+    """Largest chunk along each axis, or `None` for unchunked arrays."""
     if isinstance(arr, zarr.Array):
+        if not ZARR_3_2:
+            return arr.chunks
+        # `.chunks` raises for rectilinear grids, `read_chunk_sizes` covers every grid
         return tuple(max(s, default=0) for s in arr.read_chunk_sizes)
     # AstypeView from h5py .astype() lacks chunks attribute
-    return getattr(arr, "chunks", None)
+    return arr.chunks if isinstance(arr, h5py.Dataset) else None
 
 
 def is_float(string):

@@ -280,6 +280,8 @@ def pandas_sparse(df: pd.DataFrame) -> SparseFrameAccessor:
 
 
 PANDAS_3 = Version(version("pandas")) >= Version("3rc0")
+# `read_chunk_sizes` / `write_chunk_sizes` and rectilinear chunk grids
+ZARR_3_2 = Version(version("zarr")) >= Version("3.2")
 
 
 @overload

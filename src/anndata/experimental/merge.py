@@ -6,7 +6,7 @@ from contextlib import ExitStack, contextmanager
 from functools import singledispatch
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import h5py
 import numpy as np
@@ -31,7 +31,7 @@ from .._core.merge import (
 )
 from .._core.sparse_dataset import BaseCompressedSparseDataset, sparse_dataset
 from .._io.specs import read_elem, write_elem
-from .._io.utils import IndexedLayout, mapping_items, read_df_index
+from .._io.utils import IndexedLayout, chunk_shape, mapping_items, read_df_index
 from .._write_compat import WriteCompat, WriteFeatures
 from . import read_dispatched, read_elem_lazy
 
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 
     from .._core.merge import Reindexer, StrategiesLiteral
     from .._types import Join_T, StorageType
-    from ..compat import CSMatrix
+    from ..compat import CSMatrix, DaskArray
     from ..types import WriteCompatStr
 
     type AnyReindexer = Reindexer | IdentityReindexer
@@ -235,7 +235,7 @@ def write_concat_dense(  # noqa: PLR0917
 
     # `da.from_array` reads `.chunks`, which zarr refuses for rectilinear grids
     darrays = (
-        read_elem_lazy(a)
+        cast("DaskArray", read_elem_lazy(a, chunks=chunk_shape(a)))
         if isinstance(a, zarr.Array)
         else da.from_array(a, chunks="auto" if a.chunks is None else a.chunks)
         for a in arrays
