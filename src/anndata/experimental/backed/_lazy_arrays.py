@@ -10,9 +10,9 @@ import zarr
 
 from anndata._core.index import _subset_dispatch
 from anndata._core.views import _as_view_dispatch
-from anndata._io.specs.lazy_methods import get_chunksize
+from anndata._io.specs.lazy_methods import get_chunksize, zarr_chunk_sizes
 
-from ..._io.utils import chunk_shape, pandas_nullable_dtype
+from ..._io.utils import pandas_nullable_dtype
 from ..._settings import settings
 from ...compat import H5AsTypeView, XBackendArray, XDataArray, XZarrArrayWrapper
 
@@ -35,10 +35,14 @@ if TYPE_CHECKING:
 
 class ZarrOrHDF5Wrapper[K: h5py.Dataset | H5AsTypeView | zarr.Array](XZarrArrayWrapper):
     def __init__(self, array: K) -> None:
-        self.chunks = chunk_shape(array)
         if isinstance(array, zarr.Array):
+            self.chunks: tuple[int, ...] | None = tuple(
+                map(max, zarr_chunk_sizes(array, uses_sharding=False))
+            )
             super().__init__(array)
             return
+        # AstypeView from h5py .astype() lacks chunks attribute
+        self.chunks = getattr(array, "chunks", None)
         self._array = array
         self.shape = self._array.shape
         self.dtype = self._array.dtype

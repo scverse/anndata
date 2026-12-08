@@ -265,22 +265,37 @@ def zarr_as_dask(
     z: zarr.Array,
     chunks: tuple[int | None, ...] | tuple[tuple[int, ...], ...] | None = None,
 ) -> DaskArray:
-    """`da.from_zarr` for any chunk grid, chunked like storage (shards if any) by default."""
+    """`da.from_zarr` for any chunk grid, chunked like the shards (if any) by default."""
     import dask.array as da
 
-    if chunks is None and ZARR_3_2:
-        # TODO: drop `or (0,)` once the minimum zarr has zarr-developers/zarr-python#4714
-        chunks = tuple(s or (0,) for s in z.write_chunk_sizes)
-    elif chunks is None:
-        chunks = z.chunks if z.shards is None else z.shards
+    if chunks is None:
+        chunks = zarr_chunk_sizes(z)
     meta = (
         get_ndbuffer_class().empty((0,) * z.ndim, z.dtype).as_ndarray_like()
         if not is_gpu() or _gpu_meta()
         else None  # as `da.from_zarr`
     )
-    # TODO: pass `z` once the minimum dask has dask/dask#12841
-    x = _WithoutChunks(z, z.shape, z.dtype, z.ndim)
-    return da.from_array(x, chunks=chunks, meta=meta)
+    try:
+        return da.from_array(z, chunks=chunks, meta=meta)
+    # TODO: drop the fallback once the minimum dask has dask/dask#12841
+    except NotImplementedError:
+        x = _WithoutChunks(z, z.shape, z.dtype, z.ndim)
+        return da.from_array(x, chunks=chunks, meta=meta)
+
+
+def zarr_chunk_sizes(
+    z: zarr.Array, *, uses_sharding: bool = True
+) -> tuple[tuple[int, ...], ...]:
+    """Size of every chunk along each axis, as in dask's `Array.chunks`.
+
+    Per shard (if any), or per inner chunk with `uses_sharding=False`.
+    """
+    if not ZARR_3_2:
+        grid = z.shards if uses_sharding and z.shards is not None else z.chunks
+        return tuple(map(compute_chunk_layout_for_axis_size, grid, z.shape))
+    sizes = z.write_chunk_sizes if uses_sharding else z.read_chunk_sizes
+    # TODO: drop `or (0,)` once the minimum zarr has zarr-developers/zarr-python#4714
+    return tuple(s or (0,) for s in sizes)
 
 
 @dataclass(frozen=True)
