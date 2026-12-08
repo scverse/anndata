@@ -33,7 +33,7 @@ def write_csvs(
     *,
     skip_data: bool = True,
     sep: str = ",",
-):
+) -> None:
     """See :meth:`~anndata.AnnData.write_csvs`."""
     dirname = Path(dirname)
     if dirname.suffix == ".csv":
