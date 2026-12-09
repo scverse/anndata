@@ -245,6 +245,27 @@ def test_modify_view_component(
         assert init_hash == hash_func(adata)
 
 
+# https://github.com/scverse/anndata/issues/2705
+@pytest.mark.parametrize("attr", ["X", "layers", "obsm"])
+def test_inplace_ufunc_on_view(attr: str) -> None:
+    adata = ad.AnnData(
+        np.ones((3, 2)), layers=dict(m=np.ones((3, 2))), obsm=dict(m=np.ones((3, 2)))
+    )
+    init_hash = joblib.hash(adata)
+    subset = adata[:2]
+    get_m = (lambda a: a.X) if attr == "X" else (lambda a: getattr(a, attr)["m"])
+
+    m = get_m(subset)
+    with pytest.warns(
+        ImplicitModificationWarning, match=r"initializing view as actual"
+    ):
+        m *= 10
+
+    assert not subset.is_view
+    np.testing.assert_array_equal(get_m(subset), np.full((2, 2), 10))
+    assert init_hash == joblib.hash(adata)
+
+
 @pytest.mark.parametrize("attr", ["obsm", "varm"])
 def test_set_obsm_key(adata, attr):
     init_hash = joblib.hash(adata)
