@@ -156,10 +156,20 @@ def test_views():
     adata_subset = adata[:2, [0, 1]]
 
     assert adata_subset.is_view
+    assert adata_subset.parent is adata
+
+    oidx, vidx = adata_subset.parentindices
+    assert oidx == slice(2)
+    assert_equal(vidx, np.asarray([0, 1]))
+    with pytest.raises(ValueError, match="assignment destination is read-only"):
+        vidx[1] = 2
+
     # now transition to actual object
     with pytest.warns(ad.ImplicitModificationWarning, match=r".*\.obs.*"):
         adata_subset.obs["foo"] = range(2)
     assert not adata_subset.is_view
+    assert adata_subset.parent is None
+    assert adata_subset.parentindices is None
 
     assert adata_subset.obs["foo"].tolist() == list(range(2))
 
