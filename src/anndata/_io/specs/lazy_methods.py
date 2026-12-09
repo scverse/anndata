@@ -294,7 +294,7 @@ def zarr_chunk_sizes(
         grid = z.shards if uses_sharding and z.shards is not None else z.chunks
         return tuple(map(compute_chunk_layout_for_axis_size, grid, z.shape))
     sizes = z.write_chunk_sizes if uses_sharding else z.read_chunk_sizes
-    # TODO: drop `or (0,)` once the minimum zarr has zarr-developers/zarr-python#4714
+    # zarr reports `()` for a zero-length axis (no chunks); dask wants `(0,)`
     return tuple(s or (0,) for s in sizes)
 
 
