@@ -13,7 +13,7 @@ repos:
         exclude: ^\.cruft\.json$ # inconsistent indentation with cruft - file never to be modified manually.
         groups: [format]
   - repo: https://github.com/jolars/panache-pre-commit
-    rev: v3.19.0
+    rev: v3.20.0
     hooks:
       - id: panache-format
         groups: [format]
@@ -24,7 +24,7 @@ repos:
         groups: [format]
         exclude: ^pyproject[.]toml$
   - repo: https://github.com/tox-dev/pyproject-fmt
-    rev: v2.31.2
+    rev: v2.31.4
     hooks:
       - id: pyproject-fmt
         groups: [format]
