@@ -7,7 +7,7 @@ from enum import Enum
 from functools import WRAPPER_ASSIGNMENTS, cache, wraps
 from itertools import pairwise
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
 import numpy as np
 import pandas as pd
@@ -18,15 +18,17 @@ from ..utils import warn
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator
-    from typing import Any, Literal
+    from typing import Literal
 
     import h5py
     import zarr
+    from numpy.typing import ArrayLike
     from pandas.core.dtypes.dtypes import BaseMaskedDtype
 
     from .. import AnnData
     from .._core.raw import Raw
     from .._types import (
+        ReadCallback,
         StorageType,
         _ArrayStorageType,
         _GroupStorageType,
@@ -411,6 +413,74 @@ def _resolve_use(  # noqa: PLR0911, PLR0912
             raise TypeError(msg)
 
 
+def filter_callback(
+    f: _GroupStorageType,
+    filter: AdRef | ArrayLike | tuple[AdRef | ArrayLike, AdRef | ArrayLike],
+    callback: ReadCallback,
+) -> ReadCallback:
+    """Wrap `callback` to only read the obs/var subset selected by `filter`.
+
+    `filter` is boolean `obs`/`var` column(s) or boolean mask(s).
+    A bare mask filters `obs`; in a tuple, masks are positional: `(obs, var)`.
+    """
+    from .._settings import settings
+    from ..acc import AdRef, MetaAcc
+    from .specs import read_elem
+    from .specs.registry import read_elem_partial
+
+    masks: dict[str, np.ndarray] = {}
+    refs = filter if isinstance(filter, tuple) else (filter,)
+    for i, ref in enumerate(refs):
+        match ref:
+            case AdRef(acc=MetaAcc(dim=dim), idx=str() as col):
+                mask = cast(
+                    "np.typing.NDArray[np.bool]",
+                    read_elem(cast("_GroupStorageType", f[dim])[col]),
+                )
+            case AdRef():
+                msg = (
+                    f"Cannot filter by {ref!r}: only `obs`/`var` columns are supported."
+                )
+                raise ValueError(msg)
+            case _:
+                dim, mask = ("obs", "var")[i], np.asarray(ref)
+        if not pd.api.types.is_bool_dtype(mask):
+            msg = f"Cannot filter by {ref!r}: it is not a boolean column."
+            raise ValueError(msg)
+        masks[dim] = masks.get(dim, True) & np.asarray(mask, dtype=bool)
+    obs, var = (
+        np.flatnonzero(masks[dim]) if dim in masks else slice(None)
+        for dim in ("obs", "var")
+    )
+
+    def cb(read_func, elem_name: str, elem: StorageType, iospec):
+        match elem_name.strip("/").split("/"):
+            case ["X"] | ["layers", _]:
+                idx = (obs, var)
+            case ["obs"] | ["obsm", _] | ["raw", "X"]:
+                idx = (obs, slice(None))
+            case ["var"] | ["varm", _]:
+                idx = (var, slice(None))
+            case ["obsp", _]:
+                idx = (obs, obs)
+            case ["varp", _]:
+                idx = (var, var)
+            case [""]:
+                adata = callback(read_func, elem_name, elem, iospec=iospec)
+                if settings.remove_unused_categories:  # like `adata[...]` does
+                    for df in (adata.obs, adata.var):
+                        type(adata)._remove_unused_categories(df, df, adata.uns)
+                    for df in (*adata.obsm.values(), *adata.varm.values()):
+                        if isinstance(df, pd.DataFrame):
+                            type(adata)._remove_unused_categories(df, df, {})
+                return adata
+            case _:
+                return callback(read_func, elem_name, elem, iospec=iospec)
+        return read_elem_partial(elem, indices=idx)
+
+    return cb
+
+
 def read_attribute(*args, **kwargs):
     from .specs import read_elem
 
@@ -729,6 +799,7 @@ def _read_legacy_raw[M: (dict[str, Any], Raw)](
     Backwards compat for reading legacy raw.
     Makes sure that no modern raw group coexists with legacy raw.* groups.
     """
+    # a 0-obs `AnnData` is falsy, so only treat empty mappings as missing
     if modern_raw:
         if any(k.startswith("raw.") for k in f):
             what = f"File {f.filename}" if hasattr(f, "filename") else "Store"

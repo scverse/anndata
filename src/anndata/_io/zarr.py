@@ -23,6 +23,7 @@ from ..utils import warn
 from .specs import read_elem
 from .utils import (
     _read_legacy_raw,
+    filter_callback,
     no_write_dataset_2d,
     report_read_key_on_error,
     write_use,
@@ -32,9 +33,10 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from typing import Any
 
+    from numpy.typing import ArrayLike
     from zarr.storage import StoreLike
 
-    from .._types import _GroupStorageType
+    from .._types import ReadCallback, _GroupStorageType
     from ..acc import AdAcc, AdRef, MapAcc, RefAcc
     from ..types import WriteCompatStr
     from ..typing import RWAble
@@ -181,7 +183,14 @@ def _add_packed_store_note(e: BaseException, store: StoreLike) -> None:
         e.add_note(f"Did you mean `read_zarr({cls_name}({path!r}))`?")
 
 
-def read_zarr(store: StoreLike | zarr.Group) -> AnnData:
+def read_zarr(
+    store: StoreLike | zarr.Group,
+    *,
+    filter: AdRef
+    | ArrayLike
+    | tuple[AdRef | ArrayLike, AdRef | ArrayLike]
+    | None = None,
+) -> AnnData:
     """\
     Read from a hierarchical Zarr array store.
 
@@ -189,13 +198,18 @@ def read_zarr(store: StoreLike | zarr.Group) -> AnnData:
     ----------
     store
         The filename, a :class:`~typing.MutableMapping`, or a Zarr storage class.
+    filter
+        Only read the observations and/or variables selected by boolean `obs`/`var` columns,
+        e.g. `A.obs["keep"]` or `(A.obs["keep"], A.var["highly_variable"])`,
+        or by boolean masks: a bare mask selects observations, a tuple is `(obs_mask, var_mask)`.
+        Multiple selections along the same axis are combined with logical and.
     """
 
     def callback(func, elem_name: str, elem, iospec):
         """Read with handling for backwards compat"""
         if iospec.encoding_type == "anndata" or elem_name.endswith("/"):
             attrs: dict[str, Any] = {
-                k: read_dispatched(v, callback)
+                k: read_dispatched(v, read_callback)
                 for k, v in dict(elem).items()
                 if not k.startswith("raw.")
             }
@@ -218,7 +232,10 @@ def read_zarr(store: StoreLike | zarr.Group) -> AnnData:
             except GroupNotFoundError as e:
                 _add_packed_store_note(e, store)
                 raise
-        adata = read_dispatched(f, callback=callback)
+        read_callback: ReadCallback = (
+            callback if filter is None else filter_callback(f, filter, callback)
+        )
+        adata = read_dispatched(f, callback=read_callback)
         if not isinstance(adata, AnnData):
             msg = f"Expected an AnnData at the store root, got {type(adata).__name__}"
             raise ValueError(msg)

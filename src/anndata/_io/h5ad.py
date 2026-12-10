@@ -32,6 +32,7 @@ from .specs.registry import IOSpec, write_spec
 from .utils import (
     _check_has_no_slash_key,
     _read_legacy_raw,
+    filter_callback,
     idx_chunks_along_axis,
     no_write_dataset_2d,
     report_read_key_on_error,
@@ -44,8 +45,10 @@ if TYPE_CHECKING:
     from os import PathLike
     from typing import Any, Literal
 
+    from numpy.typing import ArrayLike
+
     from .._core.raw import Raw
-    from .._types import StorageType
+    from .._types import ReadCallback, StorageType
     from ..acc import AdAcc, AdRef, MapAcc, RefAcc
     from ..types import WriteCompatStr
     from ..typing import RWAble
@@ -249,6 +252,10 @@ def read_h5ad(
     as_sparse: Sequence[str] = (),
     as_sparse_fmt: type[CSMatrix] = sparse.csr_matrix,
     chunk_size: int = 6000,  # TODO, probably make this 2d chunks
+    filter: AdRef
+    | ArrayLike
+    | tuple[AdRef | ArrayLike, AdRef | ArrayLike]
+    | None = None,
 ) -> AnnData:
     """\
     Read `.h5ad`-formatted hdf5 file.
@@ -280,7 +287,15 @@ def read_h5ad(
         until it reads the whole dataset.
         Higher size means higher memory consumption and higher (to a point)
         loading speed.
+    filter
+        Only read the observations and/or variables selected by boolean `obs`/`var` columns,
+        e.g. `A.obs["keep"]` or `(A.obs["keep"], A.var["highly_variable"])`,
+        or by boolean masks: a bare mask selects observations, a tuple is `(obs_mask, var_mask)`.
+        Multiple selections along the same axis are combined with logical and.
     """
+    if filter is not None and (backed not in {None, False} or as_sparse):
+        msg = "`filter` is not supported together with `backed` or `as_sparse`."
+        raise NotImplementedError(msg)
     if backed not in {None, False}:
         mode = backed
         if mode is True:
@@ -311,7 +326,7 @@ def read_h5ad(
                 attrs: dict[str, Any] = {
                     # This is covering up backwards compat in the anndata initializer
                     # In most cases we should be able to call `func(elen[k])` instead
-                    k: read_dispatched(elem[k], callback)
+                    k: read_dispatched(elem[k], read_callback)
                     for k in elem
                     if not k.startswith("raw.")
                 }
@@ -321,7 +336,7 @@ def read_h5ad(
             elif elem_name == "/X" and "X" in as_sparse:
                 assert isinstance(elem, h5py.Dataset)
                 return rdasp(elem)
-            elif elem_name == "/raw":
+            elif elem_name == "/raw" and filter is None:
                 return _read_raw(f, as_sparse, rdasp)
             elif elem_name in {"/obs", "/var"}:
                 # Backwards compat
@@ -329,7 +344,10 @@ def read_h5ad(
                 return read_dataframe(elem)
             return read_func(elem)
 
-        adata = read_dispatched(f, callback=callback)
+        read_callback: ReadCallback = (
+            callback if filter is None else filter_callback(f, filter, callback)
+        )
+        adata = read_dispatched(f, callback=read_callback)
         if not isinstance(adata, AnnData):
             msg = f"Expected an AnnData at the file root, got {type(adata).__name__}"
             raise ValueError(msg)

@@ -130,7 +130,7 @@ def _set_layers(dst: ad.AnnData, src: ad.AnnData) -> None:
         pytest.param(A.obsp, _setter("obsp"), id="obsp"),
     ],
 )
-def test_write_elem(
+def test_write_use(
     adata: ad.AnnData,
     diskfmt: Literal["h5ad", "zarr"],
     diskfmt_store: Path | MemoryStore,
