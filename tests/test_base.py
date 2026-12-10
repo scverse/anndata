@@ -911,7 +911,7 @@ def test_create_adata_from_single_axis_elem(
     )
     kwargs: dict[str, Any] = {f"{axis}{elem_type}": d}
     in_memory = AnnData(**kwargs)
-    assert in_memory.shape == (10, 0) if axis == "obs" else (0, 10)
+    assert in_memory.shape == ((10, 0) if axis == "obs" else (0, 10))
     in_memory.write_h5ad(tmp_path / "adata.h5ad")
     from_disk = ad.read_h5ad(tmp_path / "adata.h5ad")
     assert_equal(from_disk, in_memory)
