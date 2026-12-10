@@ -13,9 +13,7 @@ Install it and run `prek install` once to set up the git hook, then `prek run --
 The same hooks run in the `Pre-commit checks` job of the CI, and Dependabot keeps their versions current.
 
 Static type checking is done by [ty][] over `src` and `tests`, configured through `[tool.ty]` in the `pyproject.toml`.
-ty also checks functions without annotations.
-Their existing diagnostics are recorded in `ty-baseline.json`, so only new ones are reported.
-After annotating such a function, run `hatch check types --update-baseline` to drop its entries.
+Diagnostics in functions without annotations are recorded in `ty-baseline.json`, don’t add new entries.
 
 [prek]: https://prek.j178.dev/
 [pre-commit]: https://pre-commit.com/
