@@ -1304,6 +1304,7 @@ def make_dask_col_from_extension_dtype(
     A :class:`dask.Array`: representation of the column.
     """
     import dask.array as da
+    from xarray.core.indexing import LazilyIndexedArray
 
     from anndata._io.specs.lazy_methods import (
         compute_chunk_layout_for_axis_size,
@@ -1334,9 +1335,7 @@ def make_dask_col_from_extension_dtype(
             # reopening is important to get around h5py's unserializable lock in processes
             with maybe_open_h5(base_path_or_zarr_group, elem_name) as f:
                 v = read_elem_lazy(f)
-                variable = xr.Variable(
-                    data=xr.core.indexing.LazilyIndexedArray(v), dims=dims
-                )
+                variable = xr.Variable(data=LazilyIndexedArray(v), dims=dims)
                 idx = tuple(
                     slice(start, stop)
                     for start, stop in block_info[None]["array-location"]

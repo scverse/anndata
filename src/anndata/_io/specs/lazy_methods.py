@@ -273,6 +273,8 @@ def _gen_xarray_dict_iterator_from_elems(
     dim_name: str,
     index: pd.Index,
 ) -> Generator[tuple[str, XVariable]]:
+    from xarray.core.indexing import LazilyIndexedArray
+
     from anndata.experimental.backed._lazy_arrays import CategoricalArray, MaskedArray
 
     from ...compat import xarray as xr
@@ -283,8 +285,7 @@ def _gen_xarray_dict_iterator_from_elems(
         elif isinstance(v, CategoricalArray | MaskedArray) and k != dim_name:
             variable = xr.Variable(
                 [dim_name],
-                # pyrefly: ignore[implicit-import]
-                data=xr.core.indexing.LazilyIndexedArray(v),
+                data=LazilyIndexedArray(v),
                 attrs={
                     "base_path_or_zarr_group": v.base_path_or_zarr_group,
                     "elem_name": v.elem_name,
