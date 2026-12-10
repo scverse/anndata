@@ -1106,7 +1106,7 @@ class AnnData:  # noqa: PLW1641
                 flags, "writeable"
             ):
                 flags.writeable = False
-            elif not isinstance(idx, pd.Index) and hasattr(idx, "copy"):
+            elif hasattr(idx, "copy"):
                 idx = idx.copy()
             return idx
 
