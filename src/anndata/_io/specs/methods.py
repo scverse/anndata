@@ -1465,7 +1465,7 @@ for store_type, array_type in product(_STORE_TYPES, PANDAS_STRING_ARRAY_TYPES):
 class _BaseMaskedArray(Protocol):
     # `IntegerArray` and `BooleanArray` take disjoint dtypes, so nothing narrower fits both
     def __call__(
-        self, values: NDArray[Any], /, *, mask: NDArray[np.bool_]
+        self, values: NDArray[Any], /, *, mask: NDArray[np.bool]
     ) -> pd.api.extensions.ExtensionArray: ...
 
 
@@ -1591,7 +1591,7 @@ def write_hdf5_scalar(
 
 
 _NUMERIC_SCALAR_TYPES: list[type] = [
-    *(bool, np.bool_),
+    *(bool, np.bool),
     *(np.uint8, np.uint16, np.uint32, np.uint64),
     *(int, np.int8, np.int16, np.int32, np.int64),
     float,

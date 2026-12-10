@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
     from anndata.typing import Index
 
-    type Idx = slice | int | NDArray[np.integer] | NDArray[np.bool_]
+    type Idx = slice | int | NDArray[np.integer] | NDArray[np.bool]
 
 
 subset_func2 = subset_func

@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 _M = TypeVar("_M", bound=IndexManager, default=Never)
 _I = TypeVar("_I")
 _Index1DNormBase: TypeAlias = (  # noqa: UP040
-    slice | NDArray[np.bool_] | NDArray[np.integer] | SupportsArrayApiBase
+    slice | NDArray[np.bool] | NDArray[np.integer] | SupportsArrayApiBase
 )
 _Index1DNorm: TypeAlias = _Index1DNormBase | _M  # noqa: PYI047
 # TODO: pd.Index[???]

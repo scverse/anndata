@@ -124,7 +124,7 @@ def _from_int(indexer: np.integer | int, index: pd.Index) -> np.integer | int:
 
 
 @_gen_anndata_index.register(str)
-def _from_str(indexer: str, index: pd.Index) -> int | slice | NDArray[np.bool_]:
+def _from_str(indexer: str, index: pd.Index) -> int | slice | NDArray[np.bool]:
     # non-unique names resolve to a slice or a mask rather than a position
     return index.get_loc(indexer)
 
@@ -296,18 +296,14 @@ def unpack_index[M: IndexManager](index: _Index[M]) -> tuple[_Index1D[M], _Index
 
 
 type Idx1D = (
-    slice
-    | NDArray[np.bool_]
-    | NDArray[np.integer]
-    | SupportsArrayApiBase
-    | IndexManager
+    slice | NDArray[np.bool] | NDArray[np.integer] | SupportsArrayApiBase | IndexManager
 )
 """`_Index1DNorm[IndexManager]`, spelled out so it resolves at runtime."""
 
 type SubsetIdx = tuple[Idx1D] | tuple[Idx1D, Idx1D]
 """A one- or two-dimensional index as stored on a view."""
 
-type NumpyIdx1D = slice | NDArray[np.bool_] | NDArray[np.integer]
+type NumpyIdx1D = slice | NDArray[np.bool] | NDArray[np.integer]
 type NumpySubsetIdx = tuple[NumpyIdx1D] | tuple[NumpyIdx1D, NumpyIdx1D]
 """A :data:`SubsetIdx` whose array parts are numpy arrays."""
 
@@ -526,7 +522,7 @@ def _subset_dataset(d: h5py.Dataset, subset_idx: NumpySubsetIdx) -> np.ndarray:
 
 @overload
 def _index_order_and_inverse(
-    axis_idx: NDArray[np.integer] | NDArray[np.bool_],
+    axis_idx: NDArray[np.integer] | NDArray[np.bool],
 ) -> tuple[NDArray[np.integer], NDArray[np.integer]]: ...
 @overload
 def _index_order_and_inverse(

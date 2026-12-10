@@ -223,7 +223,7 @@ def create_sparse_store[G: h5py.Group | zarr.Group](
         # Currently the info we add is: "what you wouldn't be able to figure out yourself"
         # but that's not really a solid rule.
         # pytest.param(bool, True, "bool", id="py_bool"),
-        # pytest.param(bool, np.bool_(False), "bool", id="np_bool"),
+        # pytest.param(bool, np.bool(False), "bool", id="np_bool"),
     ],
 )
 def test_io_spec(store: _GroupStorageType, value, encoding_type) -> None:

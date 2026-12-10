@@ -281,7 +281,7 @@ def test_concat_data_subsetting(
     adata_remote: AnnData,
     adata_orig: AnnData,
     join: Join_T,
-    index: slice | NDArray[np.integer | np.bool_] | Literal["a"] | None,
+    index: slice | NDArray[np.integer] | NDArray[np.bool] | Literal["a"] | None,
 ):
     from anndata._core.xarray import Dataset2D
 
@@ -293,8 +293,8 @@ def test_concat_data_subsetting(
             if np.isscalar(index) and index == "a"
             else index
         )
-        remote_concatenated = remote_concatenated[subset_index]  # ty: ignore[invalid-argument-type]
-        orig_concatenated = orig_concatenated[subset_index]  # ty: ignore[invalid-argument-type]
+        remote_concatenated = remote_concatenated[subset_index]
+        orig_concatenated = orig_concatenated[subset_index]
     in_memory_remote_concatenated = remote_concatenated.to_memory()
     assert isinstance(in_memory_remote_concatenated.obs, pd.DataFrame)
     assert isinstance(orig_concatenated.obs, pd.DataFrame)

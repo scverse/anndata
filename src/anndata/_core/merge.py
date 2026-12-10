@@ -1095,7 +1095,7 @@ def missing_element(
     axis: Literal[0, 1] = 0,
     fill_value: Scalar | None = None,
     off_axis_size: int = 0,
-) -> np.ndarray | SupportsArrayApiBase | DaskArray:
+) -> NDArray[np.bool] | SupportsArrayApiBase | DaskArray:
     """Generates value to use when there is a missing element."""
     should_return_dask = any(isinstance(el, DaskArray) for el in els)
     # 0 sized array for in-memory prevents allocating unnecessary memory while preserving broadcasting.

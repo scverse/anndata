@@ -540,10 +540,10 @@ def _resolve_idx_array_api(
 
 @_resolve_idx.register(np.ndarray)
 def _resolve_idx_ndarray(
-    old: NDArray[np.bool_] | NDArray[np.integer],
+    old: NDArray[np.bool] | NDArray[np.integer],
     new: _Index1DNorm[IndexManager],
     l: int,
-) -> NDArray[np.bool_] | NDArray[np.integer]:
+) -> NDArray[np.bool] | NDArray[np.integer]:
     if not isinstance(new, slice | np.ndarray):
         # `old` is a numpy index, so the resolved index has to be one, too
         new = np.asarray(new)

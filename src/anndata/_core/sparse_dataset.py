@@ -510,7 +510,9 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
             sparse_matrix = sparse_matrix._to_backed()
 
         # Check input
-        if not isinstance(sparse_matrix, CSMatrix | CSArray | BackedSparseMatrix):
+        if not (
+            ss.issparse(sparse_matrix) or isinstance(sparse_matrix, BackedSparseMatrix)
+        ):
             msg = (
                 "Currently, only sparse matrices of equivalent format can be "
                 f"appended to a SparseDataset, not {sparse_matrix}."
@@ -525,6 +527,8 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
                 f"{self.format!r} and {sparse_matrix.format!r}"
             )
             raise ValueError(msg)
+        # the checks above only let CSR/CSC through
+        assert isinstance(sparse_matrix, CSMatrix | CSArray | BackedSparseMatrix)
         [indptr_offset] = _group_array(self.group, "indices").shape
         if _group_array(self.group, "indptr").dtype == np.int32:
             new_nnz = indptr_offset + sparse_matrix.indices.shape[0]

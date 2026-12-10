@@ -198,7 +198,7 @@ def gen_random_column(  # noqa: PLR0911
         return "string", array
     # if issubdtype(dtype, pd.DatetimeTZDtype):
     #    return "datetime", pd.to_datetime(np.random.randint(0, 1000, size=n))
-    if issubdtype(dtype, np.bool_):
+    if issubdtype(dtype, np.bool):
         return "bool", np.random.randint(0, 2, size=n, dtype=dtype)
 
     if not issubdtype(dtype, np.number):  # pragma: no cover
@@ -485,7 +485,7 @@ def gen_adata(  # noqa: PLR0913
     return adata
 
 
-def array_bool_subset(index: pd.Index[str], min_size: int = 2) -> NDArray[np.bool_]:
+def array_bool_subset(index: pd.Index[str], min_size: int = 2) -> NDArray[np.bool]:
     b = np.zeros(len(index), dtype=bool)
     selected = np.random.choice(
         range(len(index)),
