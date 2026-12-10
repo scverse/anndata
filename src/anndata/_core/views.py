@@ -73,7 +73,7 @@ def view_update(adata_view: AnnData, attr_name: str, keys: tuple[str, ...]):
 if TYPE_CHECKING:
 
     class _SupportsSetItem:
-        def __setitem__(self, idx: object, value: object) -> None: ...
+        def __setitem__(self, key: object, value: object) -> None: ...
 
 else:
     _SupportsSetItem = object
@@ -92,9 +92,9 @@ class _SetItemMixin(_SupportsSetItem):
 
     _view_args: ElementRef | None
 
-    def __setitem__(self, idx: object, value: object) -> None:
+    def __setitem__(self, key: object, value: object) -> None:
         if self._view_args is None:
-            super().__setitem__(idx, value)
+            super().__setitem__(key, value)
         else:
             msg = (
                 f"Trying to modify attribute `.{self._view_args.attrname}` of view, "
@@ -102,7 +102,7 @@ class _SetItemMixin(_SupportsSetItem):
             )
             warn(msg, ImplicitModificationWarning)
             with view_update(*self._view_args) as container:
-                container[idx] = value
+                container[key] = value
 
 
 class _ViewMixin(_SetItemMixin):
@@ -179,7 +179,7 @@ class ArrayView(_SetItemMixin, np.ndarray):
         self, order: Literal["K", "A", "C", "F"] | None = "C"
     ) -> np.ndarray:
         # we want a conventional array
-        return np.array(self)
+        return np.array(self, order=order)
 
     def toarray(self) -> np.ndarray:
         return self.copy()
@@ -190,7 +190,7 @@ class ArrayView(_SetItemMixin, np.ndarray):
 # even calling astype on a dask array
 # needs a .compute() call to actually happen.
 # So no construction by view casting like ArrayView
-class DaskArrayView(_SetItemMixin, DaskArray):  # ty: ignore[lost-keyword-for-regular-parameter]
+class DaskArrayView(_SetItemMixin, DaskArray):
     def __new__(
         cls,
         input_array: DaskArray,
@@ -226,7 +226,7 @@ class DaskArrayView(_SetItemMixin, DaskArray):  # ty: ignore[lost-keyword-for-re
 # Each `copy` below returns the unwrapped type rather than `Self`, which is what
 # https://github.com/scverse/anndata/issues/656 asks for and what
 # `test_deepcopy_subset` checks. scipy declares `copy() -> Self`, so these are
-# genuine Liskov violations that cannot be expressed — hence `[bad-override]`.
+# genuine Liskov violations that cannot be expressed — hence the ignores.
 class SparseCSRMatrixView(_ViewMixin, sparse.csr_matrix):
     def copy(self) -> sparse.csr_matrix:  # ty: ignore[incompatible-method-override]
         return sparse.csr_matrix(self).copy()
@@ -468,7 +468,7 @@ if find_spec("awkward") or TYPE_CHECKING:
 
     @_as_view_dispatch.register
     def as_view_awkarray(array: AwkArray, view_args: ViewArgs, /) -> AwkArray:
-        parent, attrname, keys = ElementRef(*view_args)  # ty: ignore[invalid-argument-type]
+        parent, attrname, keys = ElementRef(*view_args)  # ty: ignore[invalid-argument-type]  # https://github.com/astral-sh/ty/issues/5278
         parent_key = f"target-{id(parent)}"
         _registry[parent_key] = parent
         # TODO: See https://github.com/scverse/anndata/pull/647#discussion_r963494798_ for more details and

@@ -84,8 +84,11 @@ def coerce_array(
         return value if allow_df else ensure_df_homogeneous(value, name)
     # If value is one of the allowed types (except if it’s a df and allow_df is False above), return it
     array_data_structure_types: tuple[type, ...] = get_union_members(AlignedArray)
-    if isinstance(value, XDataset):
-        value = Dataset2D(value)
+    if isinstance(value, XDataset | Dataset2D):
+        if not allow_df:
+            msg = f"{name} needs to be an array, not a dataset ({type(value)})."
+            raise ValueError(msg)
+        return Dataset2D(value) if isinstance(value, XDataset) else value
     if isinstance(value, array_data_structure_types):
         if isinstance(value, np.matrix):
             msg = f"{name} should not be a np.matrix, use np.ndarray instead."

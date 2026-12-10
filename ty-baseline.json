@@ -2284,12 +2284,6 @@
       },
       {
         "rule": "invalid-argument-type",
-        "startColumn": 21,
-        "endColumn": 32,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
         "startColumn": 44,
         "endColumn": 60,
         "lineCount": 1
@@ -2344,12 +2338,6 @@
       },
       {
         "rule": "invalid-argument-type",
-        "startColumn": 21,
-        "endColumn": 32,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
         "startColumn": 44,
         "endColumn": 60,
         "lineCount": 1
@@ -2364,12 +2352,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 44,
         "endColumn": 60,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 8,
-        "endColumn": 19,
         "lineCount": 1
       },
       {
@@ -2424,12 +2406,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 42,
         "endColumn": 58,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 8,
-        "endColumn": 19,
         "lineCount": 1
       },
       {
@@ -2584,12 +2560,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 28,
         "endColumn": 46,
-        "lineCount": 1
-      },
-      {
-        "rule": "unsupported-operator",
-        "startColumn": 4,
-        "endColumn": 27,
         "lineCount": 1
       },
       {
@@ -2837,12 +2807,6 @@
         "lineCount": 1
       },
       {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 37,
-        "lineCount": 1
-      },
-      {
         "rule": "missing-union-attribute",
         "startColumn": 17,
         "endColumn": 29,
@@ -2882,12 +2846,6 @@
         "rule": "invalid-assignment",
         "startColumn": 8,
         "endColumn": 33,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 37,
         "lineCount": 1
       },
       {

@@ -23,7 +23,7 @@ from .._warnings import warn
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from contextlib import AbstractContextManager
-    from typing import Any, Self, TypeAlias, TypeGuard, TypeIs
+    from typing import Any, LiteralString, Self, TypeAlias, TypeGuard, TypeIs
 
     import zarr
     from numpy.typing import NDArray
@@ -363,12 +363,12 @@ def _read_attr[V, T](
 
 def _dtype_fields(
     dtype: np.dtype,
-) -> Mapping[str, tuple[np.dtype, int] | tuple[np.dtype, int, Any]]:
+) -> Mapping[LiteralString, tuple[np.dtype, int] | tuple[np.dtype, int, Any]]:
     """The fields of a structured `dtype`."""
     if (fields := dtype.fields) is None:
         msg = f"Expected a structured dtype, got {dtype}"
         raise ValueError(msg)
-    return fields  # ty: ignore[invalid-explicit-return]
+    return fields
 
 
 def _from_fixed_length_strings(value: NDArray[np.void]) -> NDArray[np.void]:

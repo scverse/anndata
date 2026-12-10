@@ -109,11 +109,10 @@ type AlignedArray = (
     | abc.CSCDataset
     | AwkArray
     | XDataArray
-    | Dataset2D
 )
 """Every array-like data structure anndata accepts, i.e. the full set of array types that can be stored in `X`, `layers`, and `{obs,var}{m,p}`."""
 
-type AlignedAny = AlignedArray | pd.DataFrame
+type AlignedAny = AlignedArray | pd.DataFrame | Dataset2D
 """Every data structure that can be stored in `obsm` and `varm`."""
 
 _StorableArrayOrScalar: TypeAlias = AlignedArray | pd.DataFrame | np.number | str  # noqa: UP040

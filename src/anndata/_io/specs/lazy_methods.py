@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from functools import partial, singledispatch
 from pathlib import Path
-from typing import TYPE_CHECKING, overload
+from typing import TYPE_CHECKING
 
 import h5py
 import numpy as np
@@ -38,30 +38,15 @@ if TYPE_CHECKING:
     ]
 
 
-@overload
 @contextmanager
-def maybe_open_h5(
-    path: Path | h5py.File, /, elem_name: str
-) -> Generator[h5py.File]: ...
-@overload
-@contextmanager  # D actually accepts anything, but that’d confuse the type checker
-def maybe_open_h5[D: (zarr.Group, CSRDataset, CSCDataset)](
-    obj: D, /, elem_name: str
-) -> Generator[D]: ...
-@contextmanager
-def maybe_open_h5(
-    path_or_other: Path | h5py.File | zarr.Group | CSRDataset | CSCDataset,
-    /,
-    elem_name: str,
-) -> Generator[h5py.File | zarr.Group | CSRDataset | CSCDataset]:
+def maybe_open_h5[D: zarr.Group | CSRDataset | CSCDataset](
+    path_or_other: Path | D, /, elem_name: str
+) -> Generator[h5py.Dataset | h5py.Group | D]:
     if not isinstance(path_or_other, Path):
         yield path_or_other
         return
-    file = h5py.File(path_or_other, "r")
-    try:
+    with h5py.File(path_or_other, "r") as file:
         yield file[elem_name]
-    finally:
-        file.close()
 
 
 _DEFAULT_STRIDE = 1000
@@ -96,12 +81,12 @@ def make_dask_chunk(
         raise ValueError(msg)
     # We need to open the file in each task since `dask` cannot share h5py objects when using `dask.distributed`
     # https://github.com/scverse/anndata/issues/1105
-    with maybe_open_h5(path_or_sparse_dataset, elem_name) as f:  # ty: ignore[invalid-argument-type]
+    with maybe_open_h5(path_or_sparse_dataset, elem_name) as f:
         return _compute_chunk(f, block_info)
 
 
 def _compute_chunk(
-    f: h5py.File | CSRDataset | CSCDataset, block_info: BlockInfo
+    f: h5py.Dataset | h5py.Group | CSRDataset | CSCDataset, block_info: BlockInfo
 ) -> CSMatrix | CSArray | CupyCSMatrix | np.typing.NDArray:
     # See https://github.com/scverse/anndata/pull/2005 for why
     # should_cache_indptr is False.

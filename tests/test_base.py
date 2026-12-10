@@ -167,12 +167,24 @@ def test_creation_error(src, src_arg, dim_msg, dim, dim_arg, msg: str | None):
         AnnData(**{src: src_arg, dim: dim_arg(dim)})
 
 
-def test_invalid_X() -> None:
-    with pytest.raises(
-        ValueError,
-        match=r"X needs to be of one of <class 'numpy.ndarray'>.*not <class 'str'>\.",
-    ):
-        AnnData("string is not a valid X")
+@pytest.mark.parametrize(
+    ("mk_x", "msg"),
+    [
+        pytest.param(
+            lambda: "string is not a valid X",
+            r"X needs to be of one of <class 'numpy.ndarray'>.*not <class 'str'>\.",
+            id="str",
+        ),
+        pytest.param(
+            lambda: pytest.importorskip("xarray").Dataset(),
+            r"X needs to be an array, not a dataset",
+            id="xr_dataset",
+        ),
+    ],
+)
+def test_invalid_X(mk_x: Callable[[], object], msg: str) -> None:
+    with pytest.raises(ValueError, match=msg):
+        AnnData(mk_x())
 
 
 def test_create_with_dfs() -> None:

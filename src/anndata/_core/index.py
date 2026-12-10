@@ -171,10 +171,9 @@ def _from_array(
     | pd.MultiIndex,
     index: pd.Index,
 ) -> np.ndarray | SupportsArrayApiBase:
-    # convert to the 1D if it's accidentally 2D column/row vector
-    # convert sparse into dense arrays if needed
     xp = indexer.__array_namespace__() if has_xp_base(indexer) else np
-    if indexer.shape == (index.shape[0], 1) or indexer.shape == (1, index.shape[0]):
+    # convert to 1D if it's accidentally a 2D column/row vector
+    if indexer.shape in {(index.shape[0], 1), (1, index.shape[0])}:
         # the array API has no `ravel`, and `np.matrix` is always 2D
         indexer = (
             np.asarray(indexer).reshape(-1)
@@ -218,14 +217,14 @@ def _from_array(
         )
     )
     positions = index.get_indexer(names)
-    if xp.any(positions < 0):  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
+    if (positions < 0).any():
         not_found = names[positions < 0]
         msg = (
             f"Values {list(not_found)}, from {list(names)}, "
             "are not valid obs/ var names or indices."
         )
         raise KeyError(msg)
-    return positions  # np.ndarray[int]
+    return positions
 
 
 def _normalize_index(

@@ -617,24 +617,16 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
         return _group_array(self.group, "data")
 
     def _to_backed(self) -> BackedSparseMatrix:
-        mtx = BackedSparseMatrix(
+        return BackedSparseMatrix["_ArrayStorageType"](
             format=self.format,
             data=self._data,
             indices=self._indices,
-            indptr=self._indptr,  # ty: ignore[invalid-argument-type]
+            indptr=self._indptr,
             shape=self.shape,
         )
-        return mtx
 
     def to_memory(self) -> SparseMatrixType:
-        backed_class = BackedSparseMatrix(
-            format=self.format,
-            data=self._data,
-            indices=self._indices,
-            indptr=self._indptr,  # ty: ignore[invalid-argument-type]
-            shape=self.shape,
-        )
-        return backed_class._construct(
+        return self._to_backed()._construct(
             (
                 _read_dense(self._data, ...),
                 _read_dense(self._indices, ...),

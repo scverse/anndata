@@ -908,13 +908,13 @@ class GraphAcc[R: AdRef[Idx2D, AnnDataLikeMetadataOnly]](
         # a scalar index makes scipy return a 1D COO array, which cannot be flattened
         match idx:
             case str() as i, slice() as j:
-                sub = full[np.array([index.get_loc(i)]), j]  # ty: ignore[invalid-argument-type]
+                sub = full[np.array([index.get_loc(i)]), j]
             case SupportsIndex() as i, slice() as j:
-                sub = full[np.array([i]), j]  # ty: ignore[invalid-argument-type]
+                sub = full[np.array([i]), j]
             case slice() as i, str() as j:
-                sub = full[i, np.array([index.get_loc(j)])]  # ty: ignore[invalid-argument-type]
+                sub = full[i, np.array([index.get_loc(j)])]
             case slice() as i, SupportsIndex() as j:
-                sub = full[i, np.array([j])]  # ty: ignore[invalid-argument-type]
+                sub = full[i, np.array([j])]
             case slice() as i, slice() as j:
                 sub = full[i, j]
             case _:  # pragma: no cover
