@@ -99,7 +99,7 @@ class IORegistryError(Exception):
         cls,
         method: str,
         registry: Mapping,
-        src_typ: type[StorageType],
+        src_typ: type,
         spec: IOSpec,
     ) -> IORegistryError:
         # TODO: Improve error message if type exists, but version does not
@@ -240,7 +240,7 @@ class IORegistry[RI: (_ReadInternal, _ReadLazyInternal), R: (Read, ReadLazy)]:
         reader: Reader,
     ) -> R:
         if (src_type, spec) not in self.read:
-            raise IORegistryError._from_read_parts("read", self.read, src_type, spec)  # noqa: EM101  # ty: ignore[invalid-argument-type]
+            raise IORegistryError._from_read_parts("read", self.read, src_type, spec)  # noqa: EM101
         # the registry cannot express that `RI`’s `_reader` type matches `reader`’s
         internal: Callable[..., Any] = self.read[src_type, spec]
         return partial(internal, _reader=reader)
@@ -261,7 +261,7 @@ class IORegistry[RI: (_ReadInternal, _ReadLazyInternal), R: (Read, ReadLazy)]:
         if (src_type, spec) in self.read_partial:
             return self.read_partial[src_type, spec]
         name = "read_partial"
-        raise IORegistryError._from_read_parts(name, self.read_partial, src_type, spec)  # ty: ignore[invalid-argument-type]
+        raise IORegistryError._from_read_parts(name, self.read_partial, src_type, spec)
 
     def get_spec(
         self, elem: StorageType, compat: WriteFeatures = WriteCompat.DEFAULT.features

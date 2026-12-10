@@ -48,7 +48,6 @@ if TYPE_CHECKING:
         Sequence,
     )
     from pathlib import Path
-    from typing import Any
 
     import zarr
     from numpy.typing import NDArray
@@ -289,12 +288,12 @@ def unify_dtypes[T: (pd.DataFrame, Dataset2D)](dfs: Iterable[T]) -> list[T]:
         is not None
     }
 
-    dfs = [df.copy(deep=False) for df in dfs]  # ty: ignore[invalid-assignment]
+    dfs = [cast("T", df.copy(deep=False)) for df in dfs]
     for df in dfs:
         for col, dtype in new_dtypes.items():
             if col in df:
                 df[col] = df[col].astype(dtype)  # ty: ignore[invalid-assignment]
-    return dfs  # ty: ignore[invalid-explicit-return]
+    return dfs
 
 
 def try_unifying_dtype(
@@ -524,9 +523,9 @@ StrategiesLiteral = Literal["same", "unique", "first", "only"]
 def resolve_merge_strategy(
     strategy: str | Callable[[Collection[Mapping]], Mapping] | None,
 ) -> Callable[[Collection[Mapping]], Mapping]:
-    if callable(strategy):
-        return strategy  # ty: ignore[invalid-explicit-return]
-    return MERGE_STRATEGIES[strategy]
+    if strategy is None or isinstance(strategy, str):
+        return MERGE_STRATEGIES[strategy]
+    return strategy
 
 
 #####################
@@ -1004,11 +1003,7 @@ def inner_concat_aligned_mapping(
     for k in intersect_keys(mappings):
         els = [m[k] for m in mappings]
         if reindexers is None:
-            cur_reindexers = gen_inner_reindexers(
-                els,
-                new_index=index,
-                axis=concat_axis,
-            )
+            cur_reindexers = gen_inner_reindexers(els, axis=concat_axis)
         else:
             cur_reindexers = reindexers
 
@@ -1018,7 +1013,7 @@ def inner_concat_aligned_mapping(
     return result
 
 
-def gen_inner_reindexers(els, new_index, axis: Literal[0, 1] = 0) -> list[Reindexer]:
+def gen_inner_reindexers(els, *, axis: Literal[0, 1] = 0) -> list[Reindexer]:
     alt_axis = 1 - axis
     if axis == 0:
         df_indices = lambda x: x.columns
@@ -1052,7 +1047,7 @@ def gen_inner_reindexers(els, new_index, axis: Literal[0, 1] = 0) -> list[Reinde
     return reindexers
 
 
-def gen_outer_reindexers(els, shapes, new_index: pd.Index, *, axis=0):
+def gen_outer_reindexers(els, shapes, *, axis=0):
     if all(isinstance(el, pd.DataFrame) for el in els if not_missing(el)):
         reindexers = [
             (lambda x: x)
@@ -1100,7 +1095,7 @@ def missing_element(
     axis: Literal[0, 1] = 0,
     fill_value: Scalar | None = None,
     off_axis_size: int = 0,
-) -> NDArray[np.bool_] | DaskArray:
+) -> np.ndarray | SupportsArrayApiBase | DaskArray:
     """Generates value to use when there is a missing element."""
     should_return_dask = any(isinstance(el, DaskArray) for el in els)
     # 0 sized array for in-memory prevents allocating unnecessary memory while preserving broadcasting.
@@ -1127,7 +1122,7 @@ def missing_element(
         msg = "Cannot generate missing elements when there are multiple array backends supported including at least one that is array api compatible."
         raise ValueError(msg)
     xp = next(iter(non_numpy_array_apis)) if len(non_numpy_array_apis) == 1 else np
-    return xp.zeros(shape, dtype=bool)  # ty: ignore[invalid-explicit-return]
+    return xp.zeros(shape, dtype=bool)
 
 
 def outer_concat_aligned_mapping(
@@ -1148,12 +1143,7 @@ def outer_concat_aligned_mapping(
     for k in union_keys(mappings):
         els = [m.get(k, MissingVal) for m in mappings]
         if reindexers is None:
-            cur_reindexers = gen_outer_reindexers(
-                els,
-                ns,
-                new_index=index,  # ty: ignore[invalid-argument-type]
-                axis=concat_axis,
-            )
+            cur_reindexers = gen_outer_reindexers(els, ns, axis=concat_axis)
         else:
             cur_reindexers = reindexers
 
@@ -1903,7 +1893,7 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
             "not concatenating `.raw` attributes."
         )
         warn(msg, UserWarning)
-    kwargs: dict[str, Any] = {
+    return AnnData(**{  # ty: ignore[invalid-argument-type]
         "layers": layers,
         axis_name: concat_annot,
         alt_axis_name: alt_annot,
@@ -1913,5 +1903,4 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
         f"{alt_axis_name}p": alt_pairwise,
         "uns": uns,
         "raw": raw,
-    }
-    return AnnData(**kwargs)
+    })

@@ -211,12 +211,12 @@ def read_text(
     dtype
         Numpy data type.
     """
-    if not isinstance(filename, PathLike | str | bytes):
+    if not isinstance(filename, PathLike | str):
         return _read_text(
             filename, delimiter, first_column_names=first_column_names, dtype=dtype
         )
 
-    filename = Path(filename)  # ty: ignore[invalid-argument-type]
+    filename = Path(filename)
     if filename.suffix == ".gz":
         with gzip.open(str(filename), mode="rt") as f:
             return _read_text(

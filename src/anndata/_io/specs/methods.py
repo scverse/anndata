@@ -601,8 +601,8 @@ def _iter_chunks_for_copy(
     * If `dest` has chunks, it will return the chunks of `dest`.
     * If `dest` is not chunked, we write it in ~100MB chunks or 1000 rows, whichever is larger.
     """
-    if dest.chunks and hasattr(dest, "iter_chunks"):
-        return dest.iter_chunks()  # ty: ignore[not-callable]
+    if dest.chunks and isinstance(dest, h5py.Dataset):
+        return dest.iter_chunks()
     else:
         shape = elem.shape
         # Number of rows that works out to

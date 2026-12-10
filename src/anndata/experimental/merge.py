@@ -355,7 +355,7 @@ def _write_concat_arrays(  # noqa: PLR0913, PLR0917
 
     if reindexers is None:
         if join == "inner":
-            reindexers = gen_inner_reindexers(arrays, new_index=None, axis=axis)
+            reindexers = gen_inner_reindexers(arrays, axis=axis)
         else:
             msg = "Cannot reindex arrays with outer join."
             raise NotImplementedError(msg)
@@ -409,7 +409,7 @@ def _write_concat_sequence(  # noqa: PLR0913, PLR0917
     if len(non_dfs) < len(arrays):
         if reindexers is None:
             if join == "inner":
-                reindexers = gen_inner_reindexers(arrays, None, axis=axis)
+                reindexers = gen_inner_reindexers(arrays, axis=axis)
             else:
                 msg = "Cannot reindex dataframes with outer join."
                 raise NotImplementedError(msg)

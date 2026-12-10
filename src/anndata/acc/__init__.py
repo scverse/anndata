@@ -382,7 +382,7 @@ class LayerAcc[R: AdRef[Idx2D, AnnDataLike]](
             return [self[i] for i in _expand_idx2d_list(idx)]
         return super().__getitem__(idx)
 
-    def dims(self, idx: Idx2D, /) -> set[Literal["obs", "var"]]:  # ty: ignore[invalid-type-form]
+    def dims(self, idx: Idx2D, /) -> Axes:
         if not isinstance(idx, tuple):
             msg = f"Unsupported index {idx!r} is not a tuple. Did you mean `{self}[{idx!r}, :]`?"
             raise TypeError(msg)

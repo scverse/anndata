@@ -888,14 +888,10 @@ def test_dataframe_view_index_setting():
     assert a2.obs.index.tolist() == ["a", "b"]
 
 
-def _n(t: Callable[..., Any]) -> str:  # ty: ignore[invalid-implicit-return]
-    match t.__module__.split(".")[0], t.__name__:  # ty: ignore[missing-attribute]
-        case "pandas", name:
-            return f"pd.{name}"
-        case "numpy", name:
-            return f"np.{name}"
-        case mod, name:
-            return f"{mod}.{name}"
+def _n(t: Callable[..., Any]) -> str:
+    mod = t.__module__.split(".")[0]
+    mod = {"pandas": "pd", "numpy": "np"}.get(mod, mod)
+    return f"{mod}.{t.__name__}"  # ty: ignore[missing-attribute]
 
 
 _IDX_TYPES: list[Callable[..., Any]] = [np.array, pd.Index, pd.Series, pd.array]

@@ -170,7 +170,7 @@ def _from_array(
     | np.matrix
     | pd.MultiIndex,
     index: pd.Index,
-) -> SupportsArrayApiBase:
+) -> np.ndarray | SupportsArrayApiBase:
     # convert to the 1D if it's accidentally 2D column/row vector
     # convert sparse into dense arrays if needed
     xp = indexer.__array_namespace__() if has_xp_base(indexer) else np
@@ -194,7 +194,7 @@ def _from_array(
             return indexer_int
         if XArrayDtype.SignedInt(indexer) or XArrayDtype.UnsignedInt(indexer):
             # Might not work for range indexes
-            return np.asarray(indexer) if is_pandas_idx(indexer) else indexer  # ty: ignore[invalid-explicit-return]
+            return np.asarray(indexer) if is_pandas_idx(indexer) else indexer
         if XArrayDtype.Bool(indexer):
             if indexer.shape != index.shape:
                 msg = (
@@ -203,7 +203,7 @@ def _from_array(
                     f"AnnData index has shape {index.shape}."
                 )
                 raise IndexError(msg)
-            return np.asarray(indexer) if is_pandas_idx(indexer) else indexer  # ty: ignore[invalid-explicit-return]
+            return np.asarray(indexer) if is_pandas_idx(indexer) else indexer
         if not isinstance(indexer, np.ndarray) and has_xp_base(indexer):
             msg = f"indexer is array-api compatible but has unsupported dtype: {indexer.dtype}"
             raise ValueError(msg)
@@ -225,7 +225,7 @@ def _from_array(
             "are not valid obs/ var names or indices."
         )
         raise KeyError(msg)
-    return positions  # np.ndarray[int]  # ty: ignore[invalid-explicit-return]
+    return positions  # np.ndarray[int]
 
 
 def _normalize_index(
