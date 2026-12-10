@@ -191,7 +191,7 @@ class AlignedMappingBase[
         """Returns a subset copy-on-write view of the object."""
         return self._view_class(self, parent, subset_idx)
 
-    @deprecated(Deprecation("0.10.2", deprecation_msg("as_dict", "dict(obj)")))  # ty: ignore[invalid-argument-type]
+    @deprecated(Deprecation("0.10.2", deprecation_msg("as_dict", "dict(obj)")))
     def as_dict(self) -> dict[K, V]:
         return dict(self)
 

@@ -19,7 +19,7 @@ from .merge import concat_on_disk
 from .multi_files import AnnCollection, AnnCollectionView
 
 if TYPE_CHECKING:
-    from .pytorch import AnnLoader
+    from .pytorch import AnnLoader  # ty: ignore[deprecated]
 
 # Map old name in `anndata.experimental` to new name in `anndata`
 _DEPRECATED = MappingProxyType(
@@ -40,9 +40,9 @@ _DEPRECATED = MappingProxyType(
 
 def __getattr__(attr_name: str) -> object:
     if attr_name == "AnnLoader":
-        from .pytorch import AnnLoader
+        from .pytorch import AnnLoader  # ty: ignore[deprecated]
 
-        return AnnLoader
+        return AnnLoader  # ty: ignore[deprecated]
     return module_get_attr_redirect(
         attr_name, deprecated_mapping=_DEPRECATED, old_module_path="experimental"
     )

@@ -86,7 +86,7 @@ def write_csvs(
 
 
 @deprecated(
-    Deprecation(  # ty: ignore[invalid-argument-type]
+    Deprecation(
         "0.13",
         "Deprecated in favor of other formats, e.g. `write_h5ad`. "
         "Loom isn’t well-maintained and supports only a subset of anndata features.",

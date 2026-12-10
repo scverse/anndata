@@ -46,6 +46,14 @@ repos:
         require_serial: true
         pass_filenames: false
         groups: [typing]
+      - id: stale-ty-baseline
+        name: stale ty baseline entries
+        entry: hatch run hatch-check-types:python ci/scripts/stale-ty-baseline.py
+        language: system
+        files: ^((src|tests)/|ty-baseline\.json$)
+        require_serial: true
+        pass_filenames: false
+        groups: [typing]
       - id: stale-ann-ignores
         name: stale ANN per-file ignores
         entry: python ci/scripts/stale-ann-ignores.py
