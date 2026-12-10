@@ -13,7 +13,7 @@ from ._io.read import (
 )
 from ._io.specs import read_elem, write_elem
 from ._io.utils import write_use as update
-from ._io.write import write_csvs, write_loom  # noqa: F401
+from ._io.write import write_csvs, write_loom  # noqa: F401 # pyrefly: ignore[deprecated]
 from ._io.zarr import read_zarr, write_zarr
 
 __all__ = [

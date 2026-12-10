@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import zarr
+import zarr.errors
 from scipy import sparse
 from zarr.storage import MemoryStore
 

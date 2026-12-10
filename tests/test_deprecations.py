@@ -33,9 +33,9 @@ def adata() -> AnnData:
 
 def test_get_obsvar_array_warn(adata: AnnData) -> None:
     with pytest.warns(FutureWarning):
-        adata.obs_vector("a")
+        adata.obs_vector("a")  # pyrefly: ignore[deprecated]
     with pytest.warns(FutureWarning):
-        adata.var_vector("s1")
+        adata.var_vector("s1")  # pyrefly: ignore[deprecated]
 
 
 def test_deprecated_write_attribute(tmp_path):
@@ -92,9 +92,9 @@ def test_keys_function_warns(adata: AnnData, name) -> None:
 def test_annloader_init_warns(adata: AnnData) -> None:
     # We currently have no test env that has torch but I ran this locally.
     pytest.importorskip("torch")
-    from anndata.experimental import AnnLoader
+    from anndata.experimental import AnnLoader  # pyrefly: ignore[deprecated]
 
     with pytest.warns(
         FutureWarning, match=r"Use .*annbatch\.Loader.* instead of .*AnnLoader.*"
     ):
-        AnnLoader(adata)
+        AnnLoader(adata)  # pyrefly: ignore[deprecated]

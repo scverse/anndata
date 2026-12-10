@@ -28,7 +28,7 @@ scripts.format-fix = "prek run -a --group=format"
 python = "3.14"
 dependencies = [ "pyrefly" ]
 dependency-groups = [ "test", "doc", "typing" ]
-scripts.check = "pyrefly check {args}"
+scripts.check = "pyrefly check --min-severity=warn {args}"
 
 [envs.hatch-test]
 python = "3.15"

@@ -184,7 +184,8 @@ class AdRef[I: Hashable, D: AnnDataLikeMetadataOnly]:
 @dataclass(frozen=True, kw_only=True)
 class MapAcc[
     R: RefAcc,
-    M: Mapping[str, object] | Mapping[str | None, object] = Mapping[str, object],
+    M: Mapping[str, object] | Mapping[str | None, object] = Mapping[str, object]
+    | Mapping[str | None, object],
 ](abc.ABC):
     r"""Accessor for mapping containers."""
 
@@ -1479,6 +1480,7 @@ def _expand_idx2d_list(idx: Idx2DList) -> list[Idx2D]:
     Also validates that the 2D index contains at most one list.
     """
     match idx:
+        # pyrefly: ignore[unreachable-match-case]  # false positive: matches and raises when `idx` is wrongly typed
         case list() | pd.Index(), list() | pd.Index():
             msg = "2D index can have at most one list/index: …[:, [...]] or …[[...], :]"
             raise TypeError(msg)

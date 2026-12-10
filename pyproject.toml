@@ -46,7 +46,7 @@ dependencies = [
     "packaging>=24.2",
     "pandas>=2.3",
     "scipy>=1.15,!=1.17",
-    "scverse-misc[settings]>=0.1.9",
+    "scverse-misc[settings]>=0.1.10",
     # `typing_extensions.sentinel`, see `anndata.acc`
     "typing-extensions>=4.16; python_version<'3.15'",
     "zarr>=3.1",
@@ -285,6 +285,8 @@ expand_tables = [
 [tool.pyrefly]
 project-excludes = [ "**/*.ipynb" ]
 search-path = [ "src", "benchmarks" ]
+# TODO: enable once bare generics are parametrized (670 hits as of pyrefly 1.5.3)
+# errors.implicit-any-type-argument = "error"
 errors.unused-ignore = "error"
 # enable this once everything is annotated (i.e. `tool.ruff.lint.extend-per-file-ignores` above is gone)
 check-unannotated-defs = false

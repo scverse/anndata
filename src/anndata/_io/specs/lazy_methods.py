@@ -283,6 +283,7 @@ def _gen_xarray_dict_iterator_from_elems(
         elif isinstance(v, CategoricalArray | MaskedArray) and k != dim_name:
             variable = xr.Variable(
                 [dim_name],
+                # pyrefly: ignore[implicit-import]
                 data=xr.core.indexing.LazilyIndexedArray(v),
                 attrs={
                     "base_path_or_zarr_group": v.base_path_or_zarr_group,

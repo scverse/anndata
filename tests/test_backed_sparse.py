@@ -617,6 +617,7 @@ def test_reset_group(diskfmt_store: Path | MemoryStore):
     disk_mtx = sparse_dataset(subgroup(f, "base"))
     assert isinstance(disk_mtx, BaseCompressedSparseDataset)
     with pytest.raises(AttributeError):
+        # pyrefly: ignore[attribute-assign-on-never]  # pyrefly bug: this should be an intersection, not Never
         disk_mtx.group = f
 
 

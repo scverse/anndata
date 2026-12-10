@@ -703,7 +703,7 @@ def test_rename_categories() -> None:
 
     new_categories = ["c", "d"]
     with pytest.warns(FutureWarning, match=r"cat\.rename_categories"):
-        adata.rename_categories("cat_anno", new_categories)
+        adata.rename_categories("cat_anno", new_categories)  # pyrefly: ignore[deprecated]
 
     assert list(adata.obs["cat_anno"].cat.categories) == new_categories
     assert adata.uns["tool"]["cat_array"].dtype.names == tuple(new_categories)
@@ -751,16 +751,20 @@ def test_convenience(subtests: pytest.Subtests) -> None:
 
     assert adata.raw is not None
     with subtests.test("obs_vector"):
-        assert np.allclose(asarray(adata.obs_vector("b")), np.array([1.0, 2.5]))
+        assert np.allclose(asarray(adata.obs_vector("b")), np.array([1.0, 2.5]))  # pyrefly: ignore[deprecated]
         assert np.allclose(asarray(adata.raw.obs_vector("c")), np.array([3, 6]))
-        assert np.all(adata.obs_vector("anno1") == np.array(["c1", "c2"]))
+        assert np.all(adata.obs_vector("anno1") == np.array(["c1", "c2"]))  # pyrefly: ignore[deprecated]
     with subtests.test("var_vector"):
-        assert np.allclose(asarray(adata.var_vector("s1")), np.array([0, 1.0, 1.5]))
+        assert np.allclose(asarray(adata.var_vector("s1")), np.array([0, 1.0, 1.5]))  # pyrefly: ignore[deprecated]
         assert np.allclose(asarray(adata.raw.var_vector("s2")), np.array([0, 5, 6]))
 
     for obs_k, layer in product(["a", "b", "c", "anno1"], [None, "x2"]):
         assert_same_op_result(
-            adata, adata_dense, AnnData.obs_vector, obs_k, layer=layer
+            adata,
+            adata_dense,
+            AnnData.obs_vector,  # pyrefly: ignore[deprecated]
+            obs_k,
+            layer=layer,
         )
     for obs_k in ["a", "b", "c"]:
         assert_same_op_result(
@@ -768,7 +772,11 @@ def test_convenience(subtests: pytest.Subtests) -> None:
         )
     for var_k, layer in product(["s1", "s2", "anno2"], [None, "x2"]):
         assert_same_op_result(
-            adata, adata_dense, AnnData.var_vector, var_k, layer=layer
+            adata,
+            adata_dense,
+            AnnData.var_vector,  # pyrefly: ignore[deprecated]
+            var_k,
+            layer=layer,
         )
     for var_k in ["s1", "s2", "anno2"]:
         assert_same_op_result(

@@ -48,7 +48,7 @@ from .index import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from types import EllipsisType, ModuleType
-    from typing import Any, Literal
+    from typing import Any, Literal, SupportsIndex
 
     from .._types import _ArrayStorageType, _GroupStorageType
     from ..compat import CupyCSMatrix
@@ -450,7 +450,7 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
         if shape is None:
             # TODO warn
             shape = _read_attr(self.group.attrs, "h5sparse_shape")
-        n_obs, n_vars = cast("Iterable[int]", shape)
+        n_obs, n_vars = cast("Iterable[SupportsIndex]", shape)
         return int(n_obs), int(n_vars)
 
     def __repr__(self) -> str:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import importlib.machinery
 import sys
 import types
 from contextlib import AbstractContextManager, nullcontext
@@ -13,6 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import zarr
+import zarr.storage
 from packaging.version import Version
 
 import anndata as ad

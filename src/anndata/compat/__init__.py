@@ -379,7 +379,7 @@ def _from_fixed_length_strings(value: NDArray[np.void]) -> NDArray[np.void]:
     """
     new_dtype = []
     for dt in value.dtype.descr:
-        dt_list = list(dt)
+        dt_list: list[str | tuple[int, ...]] = list(dt)
         dt_type = dt[1]
         # could probably match better
         is_annotated = isinstance(dt_type, tuple)
