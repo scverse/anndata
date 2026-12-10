@@ -184,7 +184,8 @@ class AdRef[I: Hashable, D: AnnDataLikeMetadataOnly]:
 @dataclass(frozen=True, kw_only=True)
 class MapAcc[
     R: RefAcc,
-    M: Mapping[str, object] | Mapping[str | None, object] = Mapping[str, object],
+    M: Mapping[str, object] | Mapping[str | None, object] = Mapping[str, object]
+    | Mapping[str | None, object],
 ](abc.ABC):
     r"""Accessor for mapping containers."""
 

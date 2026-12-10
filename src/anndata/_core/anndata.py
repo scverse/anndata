@@ -1986,7 +1986,7 @@ class AnnData:  # noqa: PLW1641
             raise ValueError(msg)
         start = 0
         n = self.n_obs
-        for _ in range(int(n // chunk_size)):
+        for _ in range(n // chunk_size):
             end = start + chunk_size
             yield (X[start:end], start, end)
             start = end

@@ -73,8 +73,8 @@ def store(
     try:
         yield store
     finally:
-        if diskfmt == "h5ad":
-            file.close()
+        if isinstance(store, h5py.Group):
+            store.file.close()
 
 
 sparse_formats = ["csr", "csc"]
