@@ -17,6 +17,7 @@ import h5py
 import numpy as np
 import pandas as pd
 import zarr
+from array_api_compat import array_namespace, is_array_api_obj, is_writeable_array  # type:ignore[attr-defined]
 from natsort import natsorted
 from pandas.api.types import infer_dtype
 from scverse_misc import Deprecation, deprecated
@@ -1094,7 +1095,7 @@ class AnnData:  # noqa: PLW1641
         return self._adata_ref
 
     @property
-    def parentindices(self) -> tuple[_Index1DNormBase, _Index1DNormBase] | None:
+    def parent_indices(self) -> tuple[_Index1DNormBase, _Index1DNormBase] | None:
         """If object is a view, its indices relative to its parent. `None` otherwise."""
         if self.parent is None:
             return None
@@ -1106,8 +1107,9 @@ class AnnData:  # noqa: PLW1641
                 flags, "writeable"
             ):
                 flags.writeable = False
-            elif hasattr(idx, "copy"):
-                idx = idx.copy()
+            elif is_array_api_obj(idx) and is_writeable_array(idx):
+                xp = array_namespace(idx)
+                idx = xp.asarray(idx, copy=True)
             return idx
 
         return tuple(get_idx(i) for i in (self._oidx, self._vidx))

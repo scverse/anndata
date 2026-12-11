@@ -158,7 +158,7 @@ def test_views():
     assert adata_subset.is_view
     assert adata_subset.parent is adata
 
-    oidx, vidx = adata_subset.parentindices
+    oidx, vidx = adata_subset.parent_indices
     assert oidx == slice(2)
     assert_equal(vidx, np.asarray([0, 1]))
     with pytest.raises(ValueError, match="assignment destination is read-only"):
@@ -169,7 +169,7 @@ def test_views():
         adata_subset.obs["foo"] = range(2)
     assert not adata_subset.is_view
     assert adata_subset.parent is None
-    assert adata_subset.parentindices is None
+    assert adata_subset.parent_indices is None
 
     assert adata_subset.obs["foo"].tolist() == list(range(2))
 
