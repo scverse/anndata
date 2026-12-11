@@ -353,8 +353,8 @@ def test_backed_modification_sparse(
 ):
     assert isinstance(adata.X, np.ndarray)
     adata.X[:, 1] = 0  # Make it a little sparse
-    adata.X = sparse_format(adata.X)
-    orig = adata.X.copy()
+    orig = sparse_format(adata.X)
+    adata.X = orig.copy()
     assert not adata.isbacked
 
     adata.write(backing_h5ad)

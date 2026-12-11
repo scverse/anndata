@@ -10,7 +10,7 @@ import anndata as ad
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-    type Index = tuple[NDArray[np.bool_] | slice, ...]
+    type Index = tuple[NDArray[np.bool] | slice, ...]
 
 N_VAR = 2_000
 

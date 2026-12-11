@@ -441,7 +441,7 @@ def test_get_full_array(
 @pytest.mark.parametrize("acc", [A.obsm, A.varm], ids=str)
 def test_get_full_array_map_unsupported(adata: AnnData, acc: MultiMapAcc) -> None:
     with pytest.raises(IndexError, match=rf"Cannot index with {acc}"):
-        adata[acc]  # type: ignore[call-overload]  # deliberately invalid
+        adata[acc]  # ty: ignore[invalid-argument-type]  # deliberately invalid
 
 
 @pytest.mark.parametrize(

@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
     from anndata.typing import Index
 
-    type Idx = slice | int | NDArray[np.integer] | NDArray[np.bool_]
+    type Idx = slice | int | NDArray[np.integer] | NDArray[np.bool]
 
 
 subset_func2 = subset_func
@@ -648,7 +648,7 @@ def test_wrong_formats(tmp_path: Path):
             "dense", data=np.random.random((100, 100)), shape=(100, 100)
         )
     with pytest.raises(NotImplementedError):
-        disk_mtx.append(disk_dense)
+        disk_mtx.append(disk_dense)  # ty: ignore[invalid-argument-type]  # deliberately invalid
 
     post_checks = disk_mtx.to_memory()
 

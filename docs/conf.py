@@ -69,8 +69,8 @@ always_use_bars_union = True  # use `|`, not `Union` in types even when on Pytho
 
 
 def setup(app: Sphinx) -> None:
-    app.add_generic_role("small", partial(nodes.inline, classes=["small"]))  # type: ignore[arg-type]
-    app.add_generic_role("smaller", partial(nodes.inline, classes=["smaller"]))  # type: ignore[arg-type]
+    app.add_generic_role("small", partial(nodes.inline, classes=["small"]))  # ty: ignore[invalid-argument-type]  # Sphinx types `nodeclass` as `type[Node]`, but any callable returning a node works
+    app.add_generic_role("smaller", partial(nodes.inline, classes=["smaller"]))  # ty: ignore[invalid-argument-type]  # see above
 
     # https://github.com/mkdocstrings/python/issues/339
     from sphinx.domains import ObjType

@@ -18,7 +18,7 @@ from ..utils import warn
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator
-    from typing import Any, Literal
+    from typing import Any, Literal, SupportsIndex
 
     import h5py
     import zarr
@@ -601,7 +601,7 @@ class IndexedLayout(_IndexedLayout, Enum):
                 f"{self.names_attr!r} and array {self.names_key!r}"
             )
             raise ValueError(msg)
-        return [str(n) for n in cast("Iterable[str]", names)]
+        return list(cast("Iterable[str]", names))
 
     def write_names(self, group: _GroupStorageType, names: Sequence[str]) -> None:
         """Store `names` in an attribute (saving a request) if small enough, else in an array.
@@ -698,7 +698,7 @@ def df_children(group: _GroupStorageType) -> DfChildren:
     cols = [DfChild(n, layout.child_key(i)) for i, n in enumerate(names)]
     if (i_idx := group.attrs.get("df:index")) is None:
         return DfChildren(None, cols)
-    idx_name, idx_key = cols.pop(int(cast("int", i_idx)))
+    idx_name, idx_key = cols.pop(int(cast("SupportsIndex", i_idx)))
     return DfChildren(DfChild(idx_name or None, idx_key), cols)
 
 
@@ -707,7 +707,7 @@ def read_df_index(group: _GroupStorageType) -> pd.Index:
     from .specs import read_elem
 
     if (idx := df_children(group).index) is None:
-        n_rows, _ = cast("Sequence[int]", group.attrs["df:shape"])
+        n_rows, _ = cast("Sequence[SupportsIndex]", group.attrs["df:shape"])
         return pd.RangeIndex(int(n_rows))
     return pd.Index(cast("np.ndarray", read_elem(cast("StorageType", group[idx.key]))))
 

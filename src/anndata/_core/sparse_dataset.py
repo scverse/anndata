@@ -48,7 +48,7 @@ from .index import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from types import EllipsisType, ModuleType
-    from typing import Any, Literal
+    from typing import Any, Literal, SupportsIndex
 
     from .._types import _ArrayStorageType, _GroupStorageType
     from ..compat import CupyCSMatrix
@@ -157,8 +157,8 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         dtype: np.dtype | None = None,
     ) -> SparseMatrixType:
         """Create an in-memory matrix of :attr:`memory_format` from buffers or a shape."""
-        # `memory_format` and the buffers’ backend both follow `is_gpu()`, which mypy can’t see
-        return self.memory_format(arg1, shape=shape, dtype=dtype)  # type: ignore[arg-type]
+        # `memory_format` and the buffers’ backend both follow `is_gpu()`, which ty can’t see
+        return self.memory_format(arg1, shape=shape, dtype=dtype)  # ty: ignore[no-matching-overload]
 
     @property
     def np_module(self) -> ModuleType:
@@ -299,7 +299,7 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         )
         key = self._gen_maj_min_tuple(major_index, minor_index)
         # The stubs can’t type an unknown index. `minor_index` is a slice, so this is a matrix.
-        return self._construct(vectors, shape=self.shape)[key]  # type: ignore[index,return-value]
+        return self._construct(vectors, shape=self.shape)[key]  # ty: ignore[invalid-argument-type]
 
     @_get.register
     def _get_intXslice(self, major_index: int, minor_index: slice) -> SparseMatrixType:
@@ -450,7 +450,7 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
         if shape is None:
             # TODO warn
             shape = _read_attr(self.group.attrs, "h5sparse_shape")
-        n_obs, n_vars = cast("Iterable[int]", shape)
+        n_obs, n_vars = cast("Iterable[SupportsIndex]", shape)
         return int(n_obs), int(n_vars)
 
     def __repr__(self) -> str:
@@ -527,6 +527,8 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
                 f"{self.format!r} and {sparse_matrix.format!r}"
             )
             raise ValueError(msg)
+        # the checks above only let CSR/CSC through
+        assert isinstance(sparse_matrix, CSMatrix | CSArray | BackedSparseMatrix)
         [indptr_offset] = _group_array(self.group, "indices").shape
         if _group_array(self.group, "indptr").dtype == np.int32:
             new_nnz = indptr_offset + sparse_matrix.indices.shape[0]
@@ -615,24 +617,16 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
         return _group_array(self.group, "data")
 
     def _to_backed(self) -> BackedSparseMatrix:
-        mtx = BackedSparseMatrix(
+        return BackedSparseMatrix["_ArrayStorageType"](
             format=self.format,
             data=self._data,
             indices=self._indices,
             indptr=self._indptr,
             shape=self.shape,
         )
-        return mtx
 
     def to_memory(self) -> SparseMatrixType:
-        backed_class = BackedSparseMatrix(
-            format=self.format,
-            data=self._data,
-            indices=self._indices,
-            indptr=self._indptr,
-            shape=self.shape,
-        )
-        return backed_class._construct(
+        return self._to_backed()._construct(
             (
                 _read_dense(self._data, ...),
                 _read_dense(self._indices, ...),
