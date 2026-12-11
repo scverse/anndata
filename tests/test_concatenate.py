@@ -41,6 +41,7 @@ from anndata.tests.helpers import (
 from anndata.utils import asarray
 
 JaxArray = jnp.ndarray if jnp is not None else None
+MATRIX_PARAMS = BASE_MATRIX_PARAMS + DASK_MATRIX_PARAMS + CUPY_MATRIX_PARAMS
 
 
 if TYPE_CHECKING:
@@ -108,7 +109,7 @@ def make_idx_tuple(idx, axis):
 
 # Will call func(sparse_matrix) so these types should be sparse compatible
 # See array_type if only dense arrays are expected as input.
-@pytest.fixture(params=BASE_MATRIX_PARAMS + DASK_MATRIX_PARAMS + CUPY_MATRIX_PARAMS)
+@pytest.fixture(params=MATRIX_PARAMS)
 def array_type(request):
     return request.param
 
@@ -507,6 +508,7 @@ def test_concatenate_layers_misaligned(array_type, join_type):
     assert_equal(merged.X, merged.layers["a"])
 
 
+@pytest.mark.parametrize("array_type", MATRIX_PARAMS + helpers.DASK_CUPY_MATRIX_PARAMS)
 def test_concatenate_layers_outer(array_type, fill_val):
     # Testing that issue #368 is fixed
     a = AnnData(
@@ -670,7 +672,7 @@ def test_concatenate_sparse():
     ]
 
 
-def test_concatenate_mixed():
+def test_concatenate_mixed() -> None:
     X1 = sparse.csr_matrix(np.array([[1, 2, 0], [4, 0, 6], [0, 0, 9]]))
     X2 = sparse.csr_matrix(np.array([[0, 2, 3], [4, 0, 0], [7, 0, 9]]))
     X3 = sparse.csr_matrix(np.array([[1, 0, 3], [0, 0, 6], [0, 8, 0]]))
@@ -963,7 +965,7 @@ def test_nan_merge(axis_name, join_type, array_type):
     assert len(getattr(result_nonan, mapping_attr)) == 0
 
 
-def test_merge_unique():
+def test_merge_unique() -> None:
     from anndata._core.merge import merge_unique
 
     # Simple cases
@@ -999,7 +1001,7 @@ def test_merge_unique():
     assert merge_unique([{"a": np.ones(5)}, {"a": list(np.ones(4))}]) == {}
 
 
-def test_merge_same():
+def test_merge_same() -> None:
     from anndata._core.merge import merge_same
 
     # Same as unique for a number of cases:
@@ -1027,7 +1029,7 @@ def test_merge_same():
     )
 
 
-def test_merge_first():
+def test_merge_first() -> None:
     from anndata._core.merge import merge_first
 
     assert merge_first([{"a": "b"}, {"a": "b"}]) == {"a": "b"}
@@ -1298,7 +1300,7 @@ def test_concat_categories_from_mapping(use_xdataset, force_lazy):
     )
 
 
-def test_concat_categories_maintain_dtype():
+def test_concat_categories_maintain_dtype() -> None:
     a = AnnData(
         X=np.ones((5, 1)),
         obs=pd.DataFrame(
@@ -1337,7 +1339,7 @@ def test_concat_categories_maintain_dtype():
     assert pd.api.types.is_string_dtype(result.obs["cat_ordered"])
 
 
-def test_concat_ordered_categoricals_retained():
+def test_concat_ordered_categoricals_retained() -> None:
     a = AnnData(
         X=np.ones((5, 1)),
         obs=pd.DataFrame(
@@ -1611,7 +1613,7 @@ def test_concat_outer_aligned_mapping(elem, axis, use_xdataset, force_lazy):
     check_filled_like(result, elem_name=f"{axis}m/{elem}")
 
 
-def test_concatenate_size_0_axis():
+def test_concatenate_size_0_axis() -> None:
     # https://github.com/scverse/anndata/issues/526
 
     a = gen_adata((5, 10))
@@ -1744,7 +1746,7 @@ def test_impute_dask(axis_name):
     assert in_memory.shape[axis - 1] == 17
 
 
-def test_outer_concat_with_missing_value_for_df():
+def test_outer_concat_with_missing_value_for_df() -> None:
     # https://github.com/scverse/anndata/issues/901
     # TODO: Extend this test to cover all cases of missing values
     # TODO: Check values
@@ -1911,7 +1913,7 @@ def test_concat_dask_sparse_matches_memory(
     assert_equal(res_in_memory, res_dask)
 
 
-def test_1d_concat():
+def test_1d_concat() -> None:
     adata = AnnData(np.ones((5, 20)), obsm={"1d-array": np.ones(5)})
     concated = concat([adata, adata])
     assert concated.obsm["1d-array"].shape == (10, 1)

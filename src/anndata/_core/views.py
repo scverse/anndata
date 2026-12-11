@@ -25,6 +25,7 @@ from ..compat import (
     ZappyArray,
     has_xp,
     has_xp_base,
+    known_dim,
     pandas_no_chained_assignment_warning,
 )
 from ..utils import warn
@@ -149,8 +150,11 @@ class ArrayView(_SetItemMixin, np.ndarray):
         *inputs,
         out: tuple[np.ndarray, ...] | None = None,
         **kwargs,
-    ) -> np.ndarray | tuple[np.ndarray, ...]:
+    ) -> np.ndarray | np.generic | tuple[np.ndarray | np.generic, ...]:
         """Makes numpy ufuncs convert all instances of views to plain arrays.
+
+        Since inputs and outputs are converted, results are already plain arrays
+        (or numpy scalars, e.g. for reductions).
 
         See https://numpy.org/devdocs/user/basics.subclassing.html#array-ufunc-for-ufuncs
         """
@@ -161,26 +165,11 @@ class ArrayView(_SetItemMixin, np.ndarray):
                 for arr in arrs
             )
 
-        outputs: tuple[np.ndarray | None, ...]
-        if out is None:
-            outputs = (None,) * ufunc.nout
-        else:
+        if out is not None:
             out = tuple(convert_all(out))
-            outputs = out
-
-        results = super().__array_ufunc__(
+        return super().__array_ufunc__(
             ufunc, method, *convert_all(inputs), out=out, **kwargs
         )
-        if results is NotImplemented:
-            return NotImplemented
-
-        if ufunc.nout == 1:
-            results = (results,)
-        results = tuple(
-            (np.asarray(result) if output is None else output)
-            for result, output in zip(results, outputs, strict=True)
-        )
-        return results[0] if len(results) == 1 else results
 
     def keys(self) -> tuple[str, ...]:
         # it’s a structured array
@@ -532,7 +521,7 @@ def _resolve_idx_array_api(
 
     # handle slice indexing by converting to array indices
     if isinstance(new, slice):
-        new = xp.arange(*new.indices(old.shape[0]))
+        new = xp.arange(*new.indices(known_dim(old.shape[0])))
     if not has_xp_base(new):  # pragma: no cover
         msg = "New indexer must have array api compatibility"
         raise RuntimeError(msg)
@@ -542,13 +531,13 @@ def _resolve_idx_array_api(
         raise RuntimeError(msg)
     if xp.isdtype(old.dtype, "bool"):
         if xp.isdtype(new.dtype, "bool"):
-            n = old.shape[0]
-            selected = xp.nonzero(old)[0][new]
+            n = known_dim(old.shape[0])
+            selected = xp.nonzero(old)[0][new]  # type: ignore[arg-type, index]  # https://github.com/data-apis/array-api-compat/issues/485
             return xp.any(
                 xp.arange(n)[:, None] == selected[None, :],
                 axis=1,
             )
-        old = xp.nonzero(old)[0]
+        old = xp.nonzero(old)[0]  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
     return old[new]
 
 

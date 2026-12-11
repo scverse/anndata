@@ -29,12 +29,18 @@ from anndata._core.merge import intersect_keys
 from anndata._core.sparse_dataset import _CSCDataset, _CSRDataset, sparse_dataset
 from anndata._core.storage import _check_x_and_layers_are_2d_on_write
 from anndata._io.utils import (
+    IndexedLayout,
     _check_has_no_slash_key,
     check_key,
+    df_children,
+    mapping_items,
+    read_df_index,
+    write_indexed,
     zero_dim_array_as_scalar,
 )
 from anndata._types import StorageType
 from anndata._warnings import OldFormatWarning
+from anndata._write_compat import WriteFeatures
 from anndata.compat import (
     AwkArray,
     CupyArray,
@@ -49,7 +55,7 @@ from anndata.compat import (
 )
 
 from ..._settings import settings
-from ...acc import AdRef, RefAcc
+from ...acc import AdAcc, AdRef, RefAcc
 from ...compat import PANDAS_3, PANDAS_STRING_ARRAY_TYPES
 from ...utils import iter_outer, warn
 from .registry import _REGISTRY, IOSpec, read_elem, read_elem_partial
@@ -64,6 +70,7 @@ if TYPE_CHECKING:
 
     from anndata import acc
     from anndata._core.sparse_dataset import BackedSparseMatrix
+    from anndata._io.utils import DfChildren
     from anndata._types import _ArrayStorageType, _GroupStorageType, _WriteInternal
     from anndata.compat import CSArray, CSMatrix, CupyCSMatrix
     from anndata.typing import RWAble, Storable, _StorableArrayOrScalar
@@ -243,7 +250,11 @@ def suppress_autoshard_warning[S: StorageType, T: RWAble](
 def read_basic(
     elem: h5py.File | h5py.Group | h5py.Dataset, *, _reader: Reader
 ) -> (
-    dict[str, _StorableArrayOrScalar] | npt.NDArray | CSMatrix | CSArray | CupyCSMatrix
+    dict[str, _StorableArrayOrScalar]
+    | npt.NDArray[np.generic]
+    | CSMatrix
+    | CSArray
+    | CupyCSMatrix
 ):
     from anndata._io.h5ad import read_dataset
 
@@ -263,7 +274,11 @@ def read_basic(
 def read_basic_zarr(
     elem: zarr.Group | zarr.Array, *, _reader: Reader
 ) -> (
-    dict[str, _StorableArrayOrScalar] | npt.NDArray | CSMatrix | CSArray | CupyCSMatrix
+    dict[str, _StorableArrayOrScalar]
+    | npt.NDArray[np.generic]
+    | CSMatrix
+    | CSArray
+    | CupyCSMatrix
 ):
     from anndata._io.zarr import read_dataset
 
@@ -294,13 +309,7 @@ def read_basic_zarr(
 
 
 def read_indices(group):
-    obs_group = group["obs"]
-    obs_idx_elem = obs_group[_read_attr(obs_group.attrs, "_index")]
-    obs_idx = read_elem(obs_idx_elem)
-    var_group = group["var"]
-    var_idx_elem = var_group[_read_attr(var_group.attrs, "_index")]
-    var_idx = read_elem(var_idx_elem)
-    return obs_idx, var_idx
+    return read_df_index(group["obs"]), read_df_index(group["var"])
 
 
 def read_partial(  # noqa: PLR0913
@@ -384,7 +393,7 @@ def write_anndata(
     for sub_key, elem in iter_outer(adata):
         if sub_key == "X" and elem is None:
             continue
-        _check_has_no_slash_key(sub_key, elem)
+        _check_has_no_slash_key(sub_key, elem, compat=_writer.compat)
         if sub_key == "layers":
             assert isinstance(elem, MutableMapping)
             layers: Mapping[Any, Any] = elem
@@ -479,8 +488,10 @@ def write_null_zarr(f, k, _v, _writer, dataset_kwargs=MappingProxyType({})):
 
 @_REGISTRY.register_read(h5py.Group, IOSpec("dict", "0.1.0"))
 @_REGISTRY.register_read(zarr.Group, IOSpec("dict", "0.1.0"))
+@_REGISTRY.register_read(h5py.Group, IOSpec("dict", "0.2.0"))
+@_REGISTRY.register_read(zarr.Group, IOSpec("dict", "0.2.0"))
 def read_mapping(elem: _GroupStorageType, *, _reader: Reader) -> dict[str, Storable]:
-    return {k: _reader.read_elem(v) for k, v in dict(elem).items()}
+    return {k: _reader.read_elem(v) for k, v in mapping_items(elem)}
 
 
 @_REGISTRY.register_write(h5py.Group, dict, IOSpec("dict", "0.1.0"))
@@ -494,9 +505,35 @@ def write_mapping(
     _writer: Writer,
     dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
 ):
+    v = {check_key(sub_k): sub_v for sub_k, sub_v in v.items()}
     g = f.require_group(k)
     for sub_k, sub_v in v.items():
         _writer.write_elem(g, sub_k, sub_v, dataset_kwargs=dataset_kwargs)
+
+
+@_REGISTRY.register_write(
+    h5py.Group, dict, IndexedLayout.DICT.spec, when=WriteFeatures.INDEXED_KEYS
+)
+@_REGISTRY.register_write(
+    zarr.Group, dict, IndexedLayout.DICT.spec, when=WriteFeatures.INDEXED_KEYS
+)
+@suppress_autoshard_warning
+def write_mapping_indexed(
+    f: _GroupStorageType,
+    k: str,
+    v: dict[str, Storable],
+    *,
+    _writer: Writer,
+    dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
+):
+    items = [(check_key(sub_k), sub_v) for sub_k, sub_v in v.items()]
+    write_indexed(
+        f.require_group(k),
+        IndexedLayout.DICT,
+        items,
+        _writer=_writer,
+        dataset_kwargs=dataset_kwargs,
+    )
 
 
 ##############
@@ -673,7 +710,7 @@ def write_basic_dask_dask_dense(
 @_REGISTRY.register_read(h5py.Dataset, IOSpec("array", "0.2.0"))
 @_REGISTRY.register_read(zarr.Array, IOSpec("array", "0.2.0"))
 @_REGISTRY.register_read(zarr.Array, IOSpec("string-array", "0.2.0"))
-def read_array(elem: _ArrayStorageType, *, _reader: Reader) -> npt.NDArray:
+def read_array(elem: _ArrayStorageType, *, _reader: Reader) -> npt.NDArray[np.generic]:
     return np.asarray(elem[()])
 
 
@@ -1111,31 +1148,27 @@ def _awkward_from_parts(
 ##############
 
 
-@_REGISTRY.register_write(h5py.Group, views.DataFrameView, IOSpec("dataframe", "0.2.0"))
-@_REGISTRY.register_write(h5py.Group, pd.DataFrame, IOSpec("dataframe", "0.2.0"))
-@_REGISTRY.register_write(zarr.Group, views.DataFrameView, IOSpec("dataframe", "0.2.0"))
-@_REGISTRY.register_write(zarr.Group, pd.DataFrame, IOSpec("dataframe", "0.2.0"))
-@suppress_autoshard_warning
-def write_dataframe(
+def _prepare_dataframe(
     f: _GroupStorageType,
     key: str,
     df: views.DataFrameView | pd.DataFrame,
     *,
-    _writer: Writer,
-    dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
-):
-    # Check arguments
-    for reserved in ("_index",):
-        if reserved in df.columns:
-            msg = f"{reserved!r} is a reserved name for dataframe columns."
-            raise ValueError(msg)
+    indexed: bool,
+) -> tuple[_GroupStorageType, str, Any, list[tuple[str, Any]]]:
+    """Validate `df` and create its group.
+
+    Returns the group, the index’s name and values, and the columns’ names and values.
+    """
+    # in the 0.2.0 layout, `_index` is the child key of an unnamed index
+    if not indexed and "_index" in df.columns:
+        msg = "'_index' is a reserved name for dataframe columns."
+        raise ValueError(msg)
     group = _require_group_write_dataframe(f, key, df)
     if not df.columns.is_unique:
         duplicates = list(df.columns[df.columns.duplicated()])
         msg = f"Found repeated column names: {duplicates}. Column names must be unique."
         raise ValueError(msg)
     col_names = [check_key(c) for c in df.columns]
-    group.attrs["column-order"] = col_names
 
     if df.index.name is not None:
         if df.index.name in col_names and not pd.Series(
@@ -1149,8 +1182,8 @@ def write_dataframe(
             raise ValueError(msg)
         index_name = df.index.name
     else:
-        index_name = "_index"
-    group.attrs["_index"] = check_key(index_name)
+        index_name = "" if indexed else "_index"
+    index_name = check_key(index_name)
 
     if TYPE_CHECKING:  # `pd.DataFrame.index` is `Index[Any]`
         assert isinstance(df.index.array, pd.arrays.ExtensionArray)
@@ -1160,62 +1193,117 @@ def write_dataframe(
         if isinstance(df.index.array, pd.arrays.NumpyExtensionArray)
         else df.index.array
     )
-    _writer.write_elem(group, index_name, index_values, dataset_kwargs=dataset_kwargs)
-    for colname, series in df.items():
-        # TODO: this should write the "true" representation of the series (i.e. the underlying array or ndarray depending)
-        _writer.write_elem(
-            group, colname, series._values, dataset_kwargs=dataset_kwargs
-        )
+    # TODO: this should write the "true" representation of the series (i.e. the underlying array or ndarray depending)
+    columns = [(c, s._values) for c, (_, s) in zip(col_names, df.items(), strict=True)]
+    return group, index_name, index_values, columns
+
+
+@suppress_autoshard_warning
+def write_dataframe(
+    f: _GroupStorageType,
+    key: str,
+    df: views.DataFrameView | pd.DataFrame,
+    *,
+    _writer: Writer,
+    dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
+):
+    group, index_name, index_values, columns = _prepare_dataframe(
+        f, key, df, indexed=False
+    )
+    group.attrs["column-order"] = [c for c, _ in columns]
+    group.attrs["_index"] = index_name
+    for colname, values in [(index_name, index_values), *columns]:
+        _writer.write_elem(group, colname, values, dataset_kwargs=dataset_kwargs)
+
+
+@suppress_autoshard_warning
+def write_dataframe_indexed(
+    f: _GroupStorageType,
+    key: str,
+    df: views.DataFrameView | pd.DataFrame,
+    *,
+    _writer: Writer,
+    dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
+):
+    """Write `df` following https://github.com/scverse/zarr-convention-dataframe, with the index first."""
+    group, index_name, index_values, columns = _prepare_dataframe(
+        f, key, df, indexed=True
+    )
+    n_cols = write_indexed(
+        group,
+        IndexedLayout.DATAFRAME,
+        [(index_name, index_values), *columns],
+        _writer=_writer,
+        dataset_kwargs=dataset_kwargs,
+    )
+    group.attrs.update({"df:shape": [len(df), n_cols], "df:index": 0})
+
+
+for store_type, df_type in product(_STORE_TYPES, (views.DataFrameView, pd.DataFrame)):
+    _REGISTRY.register_write(store_type, df_type, IOSpec("dataframe", "0.2.0"))(
+        write_dataframe
+    )
+    _REGISTRY.register_write(
+        store_type,
+        df_type,
+        IndexedLayout.DATAFRAME.spec,
+        when=WriteFeatures.INDEXED_KEYS,
+    )(write_dataframe_indexed)
+del store_type, df_type
 
 
 @_REGISTRY.register_read(h5py.Group, IOSpec("dataframe", "0.2.0"))
 @_REGISTRY.register_read(zarr.Group, IOSpec("dataframe", "0.2.0"))
+@_REGISTRY.register_read(h5py.Group, IOSpec("dataframe", "0.3.0"))
+@_REGISTRY.register_read(zarr.Group, IOSpec("dataframe", "0.3.0"))
 def read_dataframe(elem: _GroupStorageType, *, _reader: Reader) -> pd.DataFrame:
-    columns, idx_key = _dataframe_keys(elem.attrs)
+    children = df_children(elem)
+    idx = children.index
     return _dataframe_from_parts(
-        {k: _reader.read_elem(elem[k]) for k in columns},
-        _reader.read_elem(elem[idx_key]),
-        columns,
-        idx_key,
+        children,
+        {k: _reader.read_elem(elem[k]) for _, k in children.columns},
+        read_df_index(elem) if idx is None else _reader.read_elem(elem[idx.key]),
     )
 
 
-def _dataframe_keys(attrs: Mapping[str, Any]) -> tuple[list[str], str]:
-    return list(_read_attr(attrs, "column-order")), _read_attr(attrs, "_index")
-
-
 def _dataframe_from_parts(
+    children: DfChildren,
     data: Mapping[str, Any],
     index: pd.Index | np.ndarray | pd.api.extensions.ExtensionArray,
-    columns: list[str],
-    idx_key: str,
 ) -> pd.DataFrame:
-    df = pd.DataFrame(data, index=index, columns=columns if columns else None)
-    if idx_key != "_index":
-        df.index.name = idx_key
+    """Build a dataframe from its `children`’s `data` by key and its `index`."""
+    columns = children.columns
+    df = pd.DataFrame(
+        {name: data[k] for name, k in columns},
+        index=index,
+        columns=[name for name, _ in columns] or None,
+    )
+    if children.index is not None:
+        df.index.name = children.index.name
     return df
 
 
 # TODO: Figure out what indices is allowed to be at each element
 @_REGISTRY.register_read_partial(h5py.Group, IOSpec("dataframe", "0.2.0"))
 @_REGISTRY.register_read_partial(zarr.Group, IOSpec("dataframe", "0.2.0"))
+@_REGISTRY.register_read_partial(h5py.Group, IOSpec("dataframe", "0.3.0"))
+@_REGISTRY.register_read_partial(zarr.Group, IOSpec("dataframe", "0.3.0"))
 def read_dataframe_partial(
     elem, *, items=None, indices=(slice(None, None), slice(None, None))
 ):
+    children = df_children(elem)
+    idx, columns = children.index, children.columns
     if items is not None:
-        columns = [
-            col for col in _read_attr(elem.attrs, "column-order") if col in items
-        ]
-    else:
-        columns = list(_read_attr(elem.attrs, "column-order"))
-    idx_key = _read_attr(elem.attrs, "_index")
+        columns = [c for c in columns if c.name in items]
     df = pd.DataFrame(
-        {k: read_elem_partial(elem[k], indices=indices[0]) for k in columns},
-        index=read_elem_partial(elem[idx_key], indices=indices[0]),
-        columns=columns if columns else None,
+        {name: read_elem_partial(elem[k], indices=indices[0]) for name, k in columns},
+        index=read_df_index(elem)[indices[0]]
+        if idx is None
+        else read_elem_partial(elem[idx.key], indices=indices[0]),
+        columns=[name for name, _ in columns] or None,
     )
-    if idx_key != "_index":
-        df.index.name = idx_key
+    if idx is not None:
+        df.index.name = idx.name
     return df
 
 
@@ -1608,7 +1696,7 @@ def write_string(
 def write_accessor(
     f: _GroupStorageType,
     k: str,
-    elem: AdRef | RefAcc,
+    elem: AdRef | RefAcc | AdAcc,
     *,
     _writer: Writer,
     dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
@@ -1620,13 +1708,6 @@ def write_accessor(
     """
     from anndata.acc._entry_points import to_json
 
-    if not _writer.compat.accessor:
-        msg = (
-            f"Cannot write {type(elem).__name__}. "
-            'Pass `compat="0.14"` to the write function to write it '
-            "as an `accessor` encoded element."
-        )
-        raise ValueError(msg)
     project, json_data = to_json(elem)
     data = json.dumps(json_data, separators=(",", ":"))
     if isinstance(f, h5py.Group):
@@ -1638,10 +1719,10 @@ def write_accessor(
 
 # Subclasses dispatch to these via `_iter_patterns`.
 # Includes ones without JSON form like `A.obs`: `to_json` rejects them.
-for store_type, acc_type in product(_STORE_TYPES, (AdRef, RefAcc)):
-    _REGISTRY.register_write(store_type, acc_type, IOSpec("accessor", "0.1.0"))(
-        write_accessor
-    )
+for store_type, acc_type in product(_STORE_TYPES, (AdRef, RefAcc, AdAcc)):
+    _REGISTRY.register_write(
+        store_type, acc_type, IOSpec("accessor", "0.1.0"), when=WriteFeatures.ACCESSOR
+    )(write_accessor)
 del store_type, acc_type
 
 
@@ -1649,14 +1730,14 @@ del store_type, acc_type
 @_REGISTRY.register_read(zarr.Array, IOSpec("accessor", "0.1.0"))
 def read_accessor(
     elem: _ArrayStorageType, *, _reader: Reader
-) -> acc.AdRef | acc.LayerAcc | acc.MultiAcc | acc.GraphAcc:
+) -> acc.AdRef | acc.RefAcc | acc.AdAcc:
     read = read_hdf5_string if isinstance(elem, h5py.Dataset) else read_zarr_string
     return _accessor_from_json(read(elem, _reader=_reader), elem.attrs)
 
 
 def _accessor_from_json(
     text: str, attrs: Mapping[str, Any]
-) -> acc.AdRef | acc.LayerAcc | acc.MultiAcc | acc.GraphAcc:
+) -> acc.AdRef | acc.RefAcc | acc.AdAcc:
     from anndata.acc._entry_points import load_acc
 
     adacc = load_acc(str(_read_attr(attrs, "accessor-project")))

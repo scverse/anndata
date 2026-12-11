@@ -9,11 +9,14 @@ import h5py
 import numpy as np
 import pandas as pd
 import zarr
-from scipy import sparse
+from zarr.registry import get_ndbuffer_class
 
 import anndata as ad
+from anndata import compat
 from anndata._core.file_backing import filename, get_elem_name
-from anndata._core.xarray import Dataset2D, requires_xarray
+from anndata._core.sparse_dataset import BackedSparseMatrix, get_np_module, is_gpu
+from anndata._core.xarray import DS_UNNAMED_INDEX_NAME, Dataset2D, requires_xarray
+from anndata._io.utils import DfChild, df_children, read_df_index
 from anndata.compat import DaskArray, XDataset, XVariable, pandas_as_str
 
 from .registry import _LAZY_REGISTRY, IOSpec, read_elem
@@ -62,6 +65,10 @@ def maybe_open_h5(
 
 
 _DEFAULT_STRIDE = 1000
+
+
+def _gpu_meta() -> bool:
+    return is_gpu() and compat.is_cupy_importable() and get_np_module().is_available()
 
 
 def compute_chunk_layout_for_axis_size(
@@ -118,7 +125,7 @@ def _compute_chunk(
 
 
 @singledispatch
-def get_chunksize(obj) -> tuple[int, ...]:
+def get_chunksize(obj: object) -> tuple[int, ...]:
     if hasattr(obj, "chunks"):
         return obj.chunks
     msg = "object of type {type(obj)} has no recognized chunks"
@@ -171,7 +178,7 @@ def read_sparse_as_dask(
     chunk_layout = (
         (chunks_minor, chunks_major) if is_csc else (chunks_major, chunks_minor)
     )
-    memory_format = sparse.csc_matrix if is_csc else sparse.csr_matrix
+    memory_format = BackedSparseMatrix.memory_class(csr=not is_csc, gpu=_gpu_meta())
     make_chunk = partial(make_dask_chunk, path_or_sparse_dataset, elem_name)
     da_mtx = da.map_blocks(
         make_chunk,
@@ -255,6 +262,9 @@ def read_zarr_array(
         else:
             chunks = elem.chunks
 
+    if not is_gpu() or _gpu_meta():
+        meta = get_ndbuffer_class().empty((0,) * elem.ndim, elem.dtype)
+        return da.from_array(elem, chunks=chunks, meta=meta.as_ndarray_like())
     return da.from_zarr(elem, chunks=chunks)
 
 
@@ -302,6 +312,8 @@ def _read_index(elem: StorageType) -> pd.Index:
 
 @_LAZY_REGISTRY.register_read(zarr.Group, IOSpec("dataframe", "0.2.0"))
 @_LAZY_REGISTRY.register_read(h5py.Group, IOSpec("dataframe", "0.2.0"))
+@_LAZY_REGISTRY.register_read(zarr.Group, IOSpec("dataframe", "0.3.0"))
+@_LAZY_REGISTRY.register_read(h5py.Group, IOSpec("dataframe", "0.3.0"))
 @requires_xarray
 def read_dataframe(
     elem: h5py.Group | zarr.Group,
@@ -310,25 +322,40 @@ def read_dataframe(
     use_range_index: bool = False,
     chunks: tuple[int | None, ...] | None = None,
 ) -> Dataset2D:
-    attrs: Mapping[str, Any] = elem.attrs
+    children = df_children(elem)
+    idx, columns = children.index, children.columns
+    idx_name: str | None = None
+    idx_key: str | None = None
+    if idx is None:  # optional from v0.3.0 on
+        use_range_index = True
+    else:
+        # `to_memory` turns this back into an unnamed index
+        idx_name = DS_UNNAMED_INDEX_NAME if idx.name is None else idx.name
+        idx_key = idx.key
+        columns = [*columns, DfChild(idx_name, idx_key)]
     # going through dask for reading into memory the index doesn't make sense, hence the ternary.
     elem_dict = {
-        k: _reader.read_elem(elem[k], chunks=chunks)
-        if (use_range_index and k == attrs["_index"]) or k != attrs["_index"]
+        name: _reader.read_elem(elem[k], chunks=chunks)
+        if use_range_index or k != idx_key
         else _read_index(elem[k])
-        for k in [*attrs["column-order"], attrs["_index"]]
+        for name, k in columns
     }
-    if pd.api.types.is_string_dtype(elem_dict[attrs["_index"]]) and not use_range_index:
-        elem_dict[attrs["_index"]] = pandas_as_str(elem_dict[attrs["_index"]])
+    if (
+        idx_name is not None
+        and pd.api.types.is_string_dtype(elem_dict[idx_name])
+        and not use_range_index
+    ):
+        elem_dict[idx_name] = pandas_as_str(elem_dict[idx_name])
     # If we use a range index, the coord axis needs to have the special dim name
     # which is used below as well.
-    if not use_range_index:
-        dim_name = attrs["_index"]
+    if idx_name is not None and not use_range_index:
+        dim_name = idx_name
         # no sense in reading this in multiple times since xarray requires an in-memory index
         index = elem_dict[dim_name]
     else:
         dim_name = DUMMY_RANGE_INDEX_KEY
-        index = pd.RangeIndex(len(elem_dict[attrs["_index"]])).astype("str")
+        index = read_df_index(elem) if idx_name is None else elem_dict[idx_name]
+        index = pd.RangeIndex(len(index)).astype("str")
     elem_xarray_dict = dict(
         _gen_xarray_dict_iterator_from_elems(elem_dict, dim_name, index)
     )
@@ -341,7 +368,8 @@ def read_dataframe(
     ds.is_backed = True
     # We ensure the indexing_key attr always points to the true index
     # so that the roundtrip works even for the `use_range_index` `True` case
-    ds.true_index_dim = attrs["_index"]
+    if idx_name is not None:
+        ds.true_index_dim = idx_name
     return ds
 
 

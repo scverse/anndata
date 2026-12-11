@@ -36,17 +36,23 @@ can read all files written with profile `"X.Y"`.
   - This is the default.
 * - `"0.14"`
   - unreleased
-  - Enables the {ref}`accessor <accessor>` encoding for {mod}`anndata.acc` accessors.
-    Older versions can’t read it.
+  - Enables the {ref}`accessor <accessor>` encoding for {mod}`anndata.acc` accessors,
+    and stores mapping keys and dataframe column names {ref}`as a list <indexed-keys>` instead of as child names,
+    so any string works as one, e.g. `a/b` or `a:b`.
+    Older versions can’t read either.
 ```
 
 ## Picking individual features
 
-Each profile is a {class}`~anndata.WriteConfig` with one boolean flag per feature.
-To pick features individually, pass a {class}`~anndata.WriteConfig` as `compat`:
+Each profile enables a set of {class}`~anndata.WriteFeatures` flags, see {attr}`WriteCompat.features <anndata.WriteCompat.features>`.
+To pick features individually, pass a combination of {class}`~anndata.WriteFeatures` flags as `compat`:
 
 ```python
-adata.write_h5ad("new.h5ad", compat=ad.WriteConfig(accessor=True))
+from anndata import WriteCompat, WriteFeatures
+
+adata.write_h5ad(
+    "new.h5ad", compat=WriteCompat.DEFAULT.features | WriteFeatures.ACCESSOR
+)
 ```
 
 ## Checking before writing

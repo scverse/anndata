@@ -27,6 +27,9 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Any
 
+    from zarr.abc.store import ByteRequest
+    from zarr.core.buffer import Buffer, BufferPrototype
+
 pytestmark = pytest.mark.zarr_io
 
 
@@ -49,7 +52,7 @@ def test_many_stores_concurrently(
     # Sync zarr calls like `g["obs"]` fail on zarr’s loop, so look up elements outside it
     elems = groups + [g["obs"] for g in groups]
 
-    async def read_all():
+    async def read_all() -> list[Any]:
         return await asyncio.gather(*map(read_elem_async, elems))
 
     results = run(read_all())
@@ -78,9 +81,14 @@ def test_loop_affinity(tmp_path: Path) -> None:
     loops: set[asyncio.AbstractEventLoop] = set()
 
     class LoopRecordingStore(WrapperStore):
-        async def get(self, *args, **kwargs):
+        async def get(
+            self,
+            key: str,
+            prototype: BufferPrototype,
+            byte_range: ByteRequest | None = None,
+        ) -> Buffer | None:
             loops.add(asyncio.get_running_loop())
-            return await super().get(*args, **kwargs)
+            return await super().get(key, prototype, byte_range)
 
     df = pd.DataFrame({"a": [1, 2]}, index=["x", "y"])
     ad.io.write_elem(zarr.open_group(tmp_path / "x.zarr", mode="w"), "df", df)
@@ -165,7 +173,12 @@ def test_error_cancels_other_reads(tmp_path: Path) -> None:
     failed_after_x = False
 
     class Store(WrapperStore):
-        async def get(self, key: str, *args, **kwargs):
+        async def get(
+            self,
+            key: str,
+            prototype: BufferPrototype,
+            byte_range: ByteRequest | None = None,
+        ) -> Buffer | None:
             nonlocal failed_after_x
             if key.startswith("X/"):
                 x_requested.set()
@@ -179,7 +192,7 @@ def test_error_cancels_other_reads(tmp_path: Path) -> None:
                 # Fail, not hang, if the read of `X` never starts
                 await asyncio.wait_for(x_requested.wait(), timeout=10)
                 failed_after_x = True
-            return await super().get(key, *args, **kwargs)
+            return await super().get(key, prototype, byte_range)
 
     store = Store(LocalStore(path, read_only=True))
     g = zarr.open_group(store, mode="r", use_consolidated=False)
@@ -192,11 +205,9 @@ def test_error_cancels_other_reads(tmp_path: Path) -> None:
 def test_async_registry_covers_sync_zarr_readers() -> None:
     """A new sync zarr reader needs an async reader, or an entry here."""
     sync_type = {zarr.AsyncGroup: zarr.Group, zarr.AsyncArray: zarr.Array}
-    with_async = {(sync_type[typ], spec) for typ, spec, _ in _ASYNC_REGISTRY.read}
+    with_async = {(sync_type[typ], spec) for typ, spec in _ASYNC_REGISTRY.read}
     sync_only = {
-        (typ, spec)
-        for typ, spec, modifiers in _REGISTRY.read
-        if typ in {zarr.Group, zarr.Array} and not modifiers
+        (typ, spec) for typ, spec in _REGISTRY.read if typ in {zarr.Group, zarr.Array}
     } - with_async
     assert sync_only == {
         (zarr.Group, IOSpec("", "")),

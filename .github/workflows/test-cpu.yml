@@ -23,13 +23,13 @@ jobs:
       envs: ${{ steps.get-envs.outputs.envs }}
     steps:
       - &clone
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
       - &setup-uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
       - id: get-envs
@@ -81,7 +81,7 @@ jobs:
 
       - name: Upload test results
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@v7.1.1
         with:
           report_type: test_results
           env_vars: ENV_NAME,IO_MARK
@@ -90,7 +90,7 @@ jobs:
           fail_ci_if_error: true
 
       - name: Upload coverage data
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@v7.1.1
         with:
           env_vars: ENV_NAME,IO_MARK
           files: test-data/coverage.xml
@@ -104,7 +104,7 @@ jobs:
       - *clone
 
       - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.x"
           cache: pip
@@ -132,6 +132,6 @@ jobs:
       actions: read
     runs-on: ubuntu-latest
     steps:
-      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+      - uses: re-actors/alls-green@v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}

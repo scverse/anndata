@@ -23,6 +23,17 @@ If you want to write e.g. plotting or validation code for anndata objects, look 
    anndata.acc <accessors>
 ```
 
+`AnnData` provides two runtime checkable protocols for structural subtyping. Use these if you are writing code
+that should work with any class implementing (a subset of) the `AnnData` API, for example plotting code.
+
+```{eval-rst}
+.. autosummary::
+   :toctree: generated/
+
+   types.AnnDataLikeMetadataOnly
+   types.AnnDataLike
+```
+
 (combining-api)=
 
 ## Combining
@@ -100,7 +111,6 @@ Writing a complete {class}`AnnData` object to disk in anndata’s native formats
     .. autosummary::
        :toctree: generated/
 
-       io.read_loom
        AnnData.write_loom
        io.write_h5ad
        io.write_zarr
@@ -108,7 +118,6 @@ Writing a complete {class}`AnnData` object to disk in anndata’s native formats
 .. toctree::
    :hidden:
 
-   generated/anndata.io.read_loom
    generated/anndata.AnnData.write_loom
    generated/anndata.io.write_h5ad
    generated/anndata.io.write_zarr
@@ -122,6 +131,7 @@ Writing individual portions ({attr}`~AnnData.obs`, {attr}`~AnnData.varm` etc.) o
    :toctree: generated/
 
    io.write_elem
+   io.update
 ```
 
 All of these take a `compat` argument, see {doc}`/write-compat` for what the compatibility profiles do.
@@ -132,7 +142,7 @@ All of these take a `compat` argument, see {doc}`/write-compat` for what the com
    :template: class-minimal
 
    WriteCompat
-   WriteConfig
+   WriteFeatures
 ```
 
 ```{eval-rst}
@@ -322,6 +332,7 @@ Types used by the former:
    typing.Index
    typing.InMemoryArray
    typing.AlignedArray
+   typing.AlignedAny
    typing.Storable
    typing.RWAble
 ```

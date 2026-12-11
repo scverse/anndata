@@ -20,6 +20,7 @@ from anndata._core.sparse_dataset import (
     _format_from_attrs,
     _shape_from_attrs,
 )
+from anndata._io.utils import IndexedLayout, df_children
 from anndata._types import ANNDATA_ELEMS
 
 from .methods import (
@@ -27,7 +28,6 @@ from .methods import (
     _awkward_from_parts,
     _categorical_from_parts,
     _dataframe_from_parts,
-    _dataframe_keys,
     _nullable_from_parts,
     _nullable_string_from_parts,
     _recarray_from_raw,
@@ -92,6 +92,22 @@ async def _read_children(
     return {k: v for k, v in zip(keys, values, strict=True) if v is not _MISSING}
 
 
+async def _read_names(
+    group: AsyncGroup, layout: IndexedLayout, _reader: AsyncReader
+) -> list[str]:
+    """Like :meth:`IndexedLayout.read_names`."""
+    names = group.attrs.get(layout.names_attr)
+    if names is None:
+        names = await _reader.read_elem(await group.getitem(layout.names_key))
+    elif await group.contains(layout.names_key):
+        msg = (
+            f"Group {group.name!r} stores names both in attribute "
+            f"{layout.names_attr!r} and array {layout.names_key!r}"
+        )
+        raise ValueError(msg)
+    return [str(n) for n in cast("Iterable[str]", names)]
+
+
 @_ASYNC_REGISTRY.register_read(AsyncArray, IOSpec("array", "0.2.0"))
 @_ASYNC_REGISTRY.register_read(AsyncArray, IOSpec("string-array", "0.2.0"))
 async def read_array(elem: AsyncArray, *, _reader: AsyncReader) -> np.ndarray:
@@ -119,7 +135,7 @@ async def read_recarray(
 @_ASYNC_REGISTRY.register_read(AsyncArray, IOSpec("accessor", "0.1.0"))
 async def read_accessor(
     elem: AsyncArray, *, _reader: AsyncReader
-) -> acc.AdRef | acc.LayerAcc | acc.MultiAcc | acc.GraphAcc:
+) -> acc.AdRef | acc.RefAcc | acc.AdAcc:
     return _accessor_from_json(str(await elem.getitem(())), elem.attrs)
 
 
@@ -129,8 +145,14 @@ async def read_null(elem: AsyncArray, *, _reader: AsyncReader) -> None:
 
 
 @_ASYNC_REGISTRY.register_read(AsyncGroup, IOSpec("dict", "0.1.0"))
+@_ASYNC_REGISTRY.register_read(AsyncGroup, IOSpec("dict", "0.2.0"))
 async def read_mapping(elem: AsyncGroup, *, _reader: AsyncReader) -> dict[str, Any]:
-    return await _read_children(elem, _reader)
+    if (layout := IndexedLayout.of(elem)) is None:
+        return await _read_children(elem, _reader)
+    names = await _read_names(elem, layout, _reader)
+    keys = [layout.child_key(i) for i in range(len(names))]
+    parts = await _read_children(elem, _reader, keys)
+    return {name: parts[k] for name, k in zip(names, keys, strict=True)}
 
 
 @_ASYNC_REGISTRY.register_read(AsyncGroup, IOSpec("awkward-array", "0.1.0"))
@@ -172,13 +194,21 @@ async def read_sparse(
 
 
 @_ASYNC_REGISTRY.register_read(AsyncGroup, IOSpec("dataframe", "0.2.0"))
+@_ASYNC_REGISTRY.register_read(AsyncGroup, IOSpec("dataframe", "0.3.0"))
 async def read_dataframe(elem: AsyncGroup, *, _reader: AsyncReader) -> pd.DataFrame:
-    columns, idx_key = _dataframe_keys(elem.attrs)
+    layout = IndexedLayout.of(elem)
+    names = None if layout is None else await _read_names(elem, layout, _reader)
+    children = df_children(elem, names)
+    idx = children.index
     # The index can also be a column, read it once
-    parts = await _read_children(elem, _reader, [*dict.fromkeys([*columns, idx_key])])
-    return _dataframe_from_parts(
-        {k: parts[k] for k in columns}, parts[idx_key], columns, idx_key
-    )
+    keys = [k for _, k in children.columns] + ([] if idx is None else [idx.key])
+    parts = await _read_children(elem, _reader, [*dict.fromkeys(keys)])
+    if idx is None:
+        n_rows, _ = cast("Sequence[int]", elem.attrs["df:shape"])
+        index = pd.RangeIndex(int(n_rows))
+    else:
+        index = parts[idx.key]
+    return _dataframe_from_parts(children, parts, index)
 
 
 @_ASYNC_REGISTRY.register_read(AsyncGroup, IOSpec("categorical", "0.2.0"))

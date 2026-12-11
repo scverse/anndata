@@ -163,8 +163,12 @@ nitpick_ignore = [  # APIs without an intersphinx entry
     ("py:class", "anndata._core.raw.Raw"),
     ("py:class", "pandas.api.typing.NAType"),
     ("py:class", "anndata.utils.Default"),
+    ("py:class", "anndata.experimental.multi_files._anncollection.LazyAttrData"),
+    # recursive, so sphinx-autodoc-typehints doesn’t expand it
+    ("py:type", "anndata.experimental.multi_files._anncollection.ConvertType"),
     # TODO: remove zappy support; the zappy repo is archived
     ("py:class", "anndata.compat.ZappyArray"),
+    ("py:class", "'0.1.0'})"),  # https://github.com/sphinx-doc/sphinx/issues/14159
     #### type variables (in generic bases, PEP 695 ones are rendered as `typing.*`)
     *(t for v in "DIMR" for t in [("py:class", v), ("py:obj", f"typing.{v}")]),
 ]

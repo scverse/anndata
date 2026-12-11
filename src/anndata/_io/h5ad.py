@@ -18,7 +18,7 @@ from .._core.anndata import AnnData
 from .._core.file_backing import filename
 from .._core.sparse_dataset import BaseCompressedSparseDataset
 from .._core.storage import _check_x_and_layers_are_2d_on_write
-from .._write_compat import WriteCompat
+from .._write_compat import WriteCompat, WriteFeatures
 from ..compat import (
     CSMatrix,
     _clean_uns,
@@ -46,8 +46,7 @@ if TYPE_CHECKING:
 
     from .._core.raw import Raw
     from .._types import StorageType
-    from .._write_compat import WriteConfig
-    from ..acc import AdRef, MapAcc, RefAcc
+    from ..acc import AdAcc, AdRef, MapAcc, RefAcc
     from ..types import WriteCompatStr
     from ..typing import RWAble
 
@@ -60,12 +59,17 @@ def write_h5ad(  # noqa: PLR0912
     as_dense: Sequence[str] = (),
     convert_strings_to_categoricals: bool = True,
     dataset_kwargs: Mapping[str, Any] = MappingProxyType({}),
-    use: AdRef | RefAcc | MapAcc | Sequence[AdRef | RefAcc | MapAcc] | None = None,
-    compat: WriteConfig | WriteCompatStr = WriteCompat.DEFAULT,
+    use: AdRef
+    | RefAcc
+    | MapAcc
+    | AdAcc
+    | Sequence[AdRef | RefAcc | MapAcc | AdAcc]
+    | None = None,
+    compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
     **kwargs,
 ) -> None:
     """See :meth:`~anndata.AnnData.write_h5ad`."""
-    compat = WriteCompat.or_config(compat)
+    compat = WriteFeatures(compat)
     _check_x_and_layers_are_2d_on_write(adata)
     if isinstance(as_dense, str):
         as_dense = [as_dense]
@@ -87,7 +91,7 @@ def write_h5ad(  # noqa: PLR0912
     filepath = Path(filepath)
     if use is not None:
         with h5py.File(filepath, "r+") as f:
-            write_use(f, adata, use, dataset_kwargs=dataset_kwargs)
+            write_use(f, adata, use, dataset_kwargs=dataset_kwargs, compat=compat)
         return
     mode = "a" if adata.isbacked else "w"
     if adata.isbacked:  # close so that we can reopen below
@@ -101,7 +105,7 @@ def write_h5ad(  # noqa: PLR0912
         f.attrs.setdefault("encoding-type", "anndata")
         f.attrs.setdefault("encoding-version", "0.1.0")
         for k, elem in iter_outer(adata):
-            _check_has_no_slash_key(k, elem)
+            _check_has_no_slash_key(k, elem, compat=compat)
 
             if k == "raw":
                 if adata.raw is not None:
@@ -143,7 +147,7 @@ def _write_x(
     is_backed: bool,
     as_dense: Container[str],
     dataset_kwargs: Mapping[str, Any],
-    compat: WriteConfig,
+    compat: WriteFeatures,
 ) -> None:
     if "X" in as_dense and isinstance(adata.X, CSMatrix | BaseCompressedSparseDataset):
         write_sparse_as_dense(f, "X", adata.X, dataset_kwargs=dataset_kwargs)
@@ -161,7 +165,7 @@ def _write_raw(
     *,
     as_dense: Container[str],
     dataset_kwargs: Mapping[str, Any],
-    compat: WriteConfig,
+    compat: WriteFeatures,
 ) -> None:
     if "raw/X" in as_dense and isinstance(
         raw.X, CSMatrix | BaseCompressedSparseDataset
@@ -349,7 +353,7 @@ def _read_raw(
     rdasp: Callable[[h5py.Dataset], CSMatrix] | None = None,
     *,
     attrs: Collection[str] = ("X", "var", "varm"),
-) -> dict:
+) -> dict[str, Any]:  # any: Raw will go
     raw: dict[str, RWAble] = {}
     if "X" in attrs and "raw/X" in f:
         if "raw/X" in as_sparse:
