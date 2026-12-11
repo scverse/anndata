@@ -80,6 +80,7 @@ from .views import (
 from .xarray import Dataset2D
 
 if TYPE_CHECKING:
+    from collections.abc import Hashable
     from os import PathLike
     from typing import Any, ClassVar, Literal
 
@@ -973,9 +974,9 @@ class AnnData:  # noqa: PLW1641
             ),
         )
     )
-    def obs_keys(self) -> list[str]:
+    def obs_keys(self) -> list[Hashable]:
         """List keys of observation annotation :attr:`obs`."""
-        return list(self._obs.keys())  # ty: ignore[invalid-explicit-return]
+        return list(self._obs.keys())
 
     @deprecated(
         Deprecation(
@@ -986,9 +987,9 @@ class AnnData:  # noqa: PLW1641
             ),
         )
     )
-    def var_keys(self) -> list[str]:
+    def var_keys(self) -> list[Hashable]:
         """List keys of variable annotation :attr:`var`."""
-        return list(self._var.keys())  # ty: ignore[invalid-explicit-return]
+        return list(self._var.keys())
 
     @deprecated(
         Deprecation(

@@ -5,7 +5,15 @@ import warnings
 from dataclasses import dataclass
 from functools import partial, singledispatch
 from types import FunctionType, UnionType
-from typing import TYPE_CHECKING, Literal, TypeAliasType, cast, get_args, get_origin
+from typing import (
+    TYPE_CHECKING,
+    Literal,
+    TypeAliasType,
+    cast,
+    get_args,
+    get_origin,
+    overload,
+)
 
 import h5py
 import numpy as np
@@ -154,18 +162,30 @@ def _to_df_sparse(
     })
 
 
+@overload
+def convert_to_dict[K, V](obj: Mapping[K, V] | Iterable[tuple[K, V]]) -> dict[K, V]: ...
+@overload
+def convert_to_dict(obj: NDArray[np.void]) -> dict[str, NDArray[np.generic]]: ...
+@overload
+def convert_to_dict[K, V](obj: None) -> dict[K, V]: ...
+def convert_to_dict[K, V](
+    obj: Mapping[K, V] | Iterable[tuple[K, V]] | NDArray[np.void] | None,
+) -> dict[K, V] | dict[str, NDArray[np.generic]]:
+    return _convert_to_dict(obj)
+
+
 @singledispatch
-def convert_to_dict(obj) -> dict:
+def _convert_to_dict[K, V](obj: Mapping[K, V] | Iterable[tuple[K, V]]) -> dict[K, V]:
     return dict(obj)
 
 
-@convert_to_dict.register(dict)
-def convert_to_dict_dict(obj: dict):
+@_convert_to_dict.register(dict)
+def _convert_to_dict_dict[K, V](obj: dict[K, V]) -> dict[K, V]:
     return obj
 
 
-@convert_to_dict.register(np.ndarray)
-def convert_to_dict_ndarray(obj: NDArray[np.void]):
+@_convert_to_dict.register(np.ndarray)
+def _convert_to_dict_ndarray(obj: NDArray[np.void]) -> dict[str, NDArray[np.generic]]:
     if obj.dtype.fields is None:
         msg = (
             "Can only convert np.ndarray with compound dtypes to dict, "
@@ -175,9 +195,9 @@ def convert_to_dict_ndarray(obj: NDArray[np.void]):
     return {k: obj[k] for k in obj.dtype.fields}
 
 
-@convert_to_dict.register(type(None))
-def convert_to_dict_nonetype(obj: None):
-    return dict()
+@_convert_to_dict.register(type(None))
+def _convert_to_dict_nonetype[K, V](obj: None) -> dict[K, V]:
+    return {}
 
 
 @singledispatch

@@ -25,7 +25,7 @@ class ElementRef[K: (str, str | None)](NamedTuple):
 
     def get(self) -> object:
         """Get referenced value in self.parent."""
-        return reduce(lambda d, k: d[k], self.keys, getattr(self.parent, self.attrname))  # ty: ignore[not-subscriptable]
+        return reduce(lambda d, k: d[k], self.keys, getattr(self.parent, self.attrname))  # ty: ignore[not-subscriptable]  # ty infers `reduce`’s type from the `object` return type
 
     def set(self, val: object) -> None:
         """Set referenced value in self.parent."""

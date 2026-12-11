@@ -35,6 +35,7 @@ from anndata.compat import (
     CSMatrix,
     CupyArray,
     CupyCSCMatrix,
+    CupyCSMatrix,
     CupyCSRMatrix,
     CupySparseMatrix,
     DaskArray,
@@ -56,7 +57,7 @@ if TYPE_CHECKING:
     from zarr.abc.store import ByteRequest
     from zarr.core.buffer import Buffer, BufferPrototype
 
-    from anndata.compat import CupyCSMatrix, SparseArray, SparseMatrix
+    from anndata.compat import SparseArray, SparseMatrix
 
     from .._types import _ArrayStorageType
     from ..typing import Index1D
@@ -717,18 +718,8 @@ def assert_equal_sparse(
     exact: bool = False,
     elem_name: str | None = None,
 ):
-    if (
-        exact
-        and sparse.issparse(b)
-        and hasattr(a, "indptr")
-        and hasattr(a, "indices")
-        and hasattr(b, "indptr")
-        and hasattr(b, "indices")
-    ):
-        assert a.indptr.dtype == b.indptr.dtype, f"{elem_name}: indptr dtype mismatch"  # ty: ignore[missing-attribute]
-        assert a.indices.dtype == b.indices.dtype, (  # ty: ignore[missing-attribute]
-            f"{elem_name}: indices dtype mismatch"
-        )
+    if exact:
+        _assert_equal_index_dtypes(a, b, elem_name=elem_name)
     a = asarray(a)
     assert_equal(b, a, exact=exact, elem_name=elem_name)
 
@@ -737,7 +728,17 @@ def assert_equal_sparse(
 def assert_equal_cupy_sparse(
     a: CupySparseMatrix, b: object, *, exact: bool = False, elem_name: str | None = None
 ):
+    if exact:
+        _assert_equal_index_dtypes(a, b, elem_name=elem_name)
     assert_equal(b, a.toarray(), exact=exact, elem_name=elem_name)
+
+
+def _assert_equal_index_dtypes(a: object, b: object, *, elem_name: str | None) -> None:
+    cs_types = (CSMatrix, CSArray, CupyCSMatrix)
+    if not (isinstance(a, cs_types) and isinstance(b, cs_types)):
+        return
+    assert a.indptr.dtype == b.indptr.dtype, f"{elem_name}: indptr dtype mismatch"
+    assert a.indices.dtype == b.indices.dtype, f"{elem_name}: indices dtype mismatch"
 
 
 @assert_equal.register(h5py.Dataset)

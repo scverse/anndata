@@ -19,7 +19,7 @@ from anndata._settings import settings
 from anndata._types import Read, ReadLazy, _ReadInternal, _ReadLazyInternal
 from anndata._warnings import WriteWarning
 from anndata._write_compat import WriteCompat, WriteFeatures
-from anndata.compat import DaskArray, _read_attr, has_xp
+from anndata.compat import _read_attr, has_xp
 
 from ...utils import warn
 
@@ -35,6 +35,7 @@ if TYPE_CHECKING:
         _GroupStorageType,
         _WriteInternal,
     )
+    from anndata.compat import DaskArray
     from anndata.experimental.backed._lazy_arrays import CategoricalArray, MaskedArray
     from anndata.types import WriteCompatStr
     from anndata.typing import RWAble
@@ -266,12 +267,7 @@ class IORegistry[RI: (_ReadInternal, _ReadLazyInternal), R: (Read, ReadLazy)]:
     def get_spec(
         self, elem: StorageType, compat: WriteFeatures = WriteCompat.DEFAULT.features
     ) -> IOSpec:
-        patterns: list[WriteSrcType] = []
-        if isinstance(elem, DaskArray):
-            patterns.append((DaskArray, type(elem._meta)))
-        elif hasattr(elem, "dtype"):
-            patterns.append((type(elem), elem.dtype.kind))  # ty: ignore[missing-attribute]
-        for pattern in [*patterns, *_iter_patterns(elem)]:
+        for pattern in _iter_patterns(elem):
             specs = self.write_specs.get(pattern, _ByFlags())
             if (spec := specs.select(compat)) is not None:
                 return spec

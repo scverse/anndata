@@ -788,12 +788,13 @@ def test_deepcopy_subset(adata, spmat: type[CSMatrix | CSArray]):
     np.testing.assert_array_equal(adata.obsp["arr"].shape, (10, 10))
 
     assert isinstance(adata.obsp["spmat"], spmat)
-    view_type = {
+    view_types: dict[type[CSMatrix | CSArray], type[CSMatrix | CSArray]] = {
         sparse.csr_matrix: SparseCSRMatrixView,
         sparse.csc_matrix: SparseCSCMatrixView,
         sparse.csr_array: SparseCSRArrayView,
         sparse.csc_array: SparseCSCArrayView,
-    }[spmat]  # ty: ignore[invalid-argument-type]
+    }
+    view_type = view_types[spmat]
     assert not isinstance(
         adata.obsp["spmat"],
         view_type,
@@ -888,14 +889,17 @@ def test_dataframe_view_index_setting():
     assert a2.obs.index.tolist() == ["a", "b"]
 
 
-def _n(t: Callable[..., Any]) -> str:
+type _IdxFactory = type | FunctionType
+
+
+def _n(t: _IdxFactory) -> str:
     mod = t.__module__.split(".")[0]
     mod = {"pandas": "pd", "numpy": "np"}.get(mod, mod)
-    return f"{mod}.{t.__name__}"  # ty: ignore[missing-attribute]
+    return f"{mod}.{t.__name__}"
 
 
-_IDX_TYPES: list[Callable[..., Any]] = [np.array, pd.Index, pd.Series, pd.array]
-_BOOL_IDX_TYPES: list[Callable[..., Any]] = [pd.Index, pd.Series, pd.array]
+_IDX_TYPES: list[_IdxFactory] = [np.array, pd.Index, pd.Series, pd.array]
+_BOOL_IDX_TYPES: list[_IdxFactory] = [pd.Index, pd.Series, pd.array]
 
 
 # only test 1D since 2D is tested by all the other tests
@@ -987,7 +991,7 @@ def test_index_float_sequence_raises_error(
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_index_integral_float_sequence(dtype: type[np.floating]) -> None:
     adata = gen_adata((10, 10))
-    subset = adata[np.array([1.0, 3.0], dtype=dtype)]  # ty: ignore[invalid-argument-type]
+    subset = adata[np.array([1.0, 3.0], dtype=dtype)]  # ty: ignore[invalid-argument-type]  # integral floats work, but aren’t part of `Index`
     assert subset.obs_names.equals(adata.obs_names[[1, 3]])
 
 

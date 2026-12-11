@@ -59,7 +59,7 @@ def test_takes_str() -> None:
     assert ad.WriteCompat("0.13") is ad.WriteCompat.V0_13
     # this anndata version can’t write anything older than 0.13
     with pytest.raises(ValueError, match=r"0\.12"):
-        ad.AnnData().unwriteable(compat="0.12")  # ty: ignore[invalid-argument-type]
+        ad.AnnData().unwriteable(compat="0.12")  # ty: ignore[invalid-argument-type]  # deliberately invalid
 
 
 def test_accessor_needs_0_14(
@@ -147,7 +147,7 @@ def test_indexed_layout_on_disk(
         assert _names(uns, "dict:keys", "keys", in_attrs=diskfmt == "zarr") == ["c:d"]
 
         assert obs_g.attrs["encoding-version"] == "0.3.0"
-        assert list(obs_g.attrs["df:shape"]) == [2, 3]  # ty: ignore[invalid-argument-type]
+        assert list(obs_g.attrs["df:shape"]) == [2, 3]  # ty: ignore[invalid-argument-type]  # attribute values are typed as any JSON value
         assert obs_g.attrs["df:index"] == 0
         assert set(obs_g) - {"columns"} == {"column_0", "column_1", "column_2"}
         assert _names(obs_g, "df:columns", "columns", in_attrs=diskfmt == "zarr") == [
@@ -169,11 +169,11 @@ def _names(
     """Get names stored either in attribute `attr` or array `key`, asserting it’s not both."""
     if in_attrs:
         assert key not in g
-        return list(g.attrs[attr])  # ty: ignore[invalid-argument-type]
+        return list(g.attrs[attr])  # ty: ignore[invalid-argument-type]  # attribute values are typed as any JSON value
     assert attr not in g.attrs
     # a `string-array`, never a `nullable-string-array` group
     assert isinstance(arr := g[key], h5py.Dataset | zarr.Array)
-    return list(ad.io.read_elem(arr))  # ty: ignore[invalid-argument-type]
+    return list(ad.io.read_elem(arr))  # ty: ignore[invalid-argument-type]  # `read_elem` can return anything
 
 
 def test_long_names_in_array() -> None:
@@ -184,8 +184,8 @@ def test_long_names_in_array() -> None:
     ad.io.write_elem(g, "df", df, compat="0.14")
     ad.io.write_elem(g, "d", {long: 1}, compat="0.14")
 
-    assert _names(g["df"], "df:columns", "columns", in_attrs=False) == ["", long]  # ty: ignore[invalid-argument-type]
-    assert _names(g["d"], "dict:keys", "keys", in_attrs=False) == [long]  # ty: ignore[invalid-argument-type]
+    assert _names(g["df"], "df:columns", "columns", in_attrs=False) == ["", long]  # ty: ignore[invalid-argument-type]  # `Group.__getitem__` can return a group or an array
+    assert _names(g["d"], "dict:keys", "keys", in_attrs=False) == [long]  # ty: ignore[invalid-argument-type]  # `Group.__getitem__` can return a group or an array
     assert list(cast("pd.DataFrame", ad.io.read_elem(g["df"])).columns) == [long]
     assert ad.io.read_elem(g["d"]) == {long: 1}
 
@@ -426,6 +426,6 @@ def test_register_write_ambiguous_flags() -> None:
 
 @pytest.mark.parametrize("compat", ["0.13", "0.14"])
 def test_non_str_key(tmp_path: Path, compat: Literal["0.13", "0.14"]) -> None:
-    adata = ad.AnnData(np.zeros((2, 3)), uns={1: 1})  # ty: ignore[invalid-argument-type]
+    adata = ad.AnnData(np.zeros((2, 3)), uns={1: 1})  # ty: ignore[invalid-argument-type]  # deliberately invalid
     with pytest.raises(TypeError, match=r"invalid key\. Should be str"):
         adata.write_h5ad(tmp_path / "t.h5ad", compat=compat)

@@ -702,7 +702,7 @@ def concat_on_disk(  # noqa: PLR0913
                 "Only specify this once."
             )
             raise TypeError(msg)
-        keys, in_files = list(in_files.keys()), list(in_files.values())  # ty: ignore[invalid-assignment]
+        keys, in_files = list(in_files.keys()), list(in_files.values())  # ty: ignore[invalid-assignment]  # a `Collection[AnnData]` that is also a `Mapping` has `AnnData` keys, so the union can’t be narrowed
     else:
         in_files = list(in_files)
 

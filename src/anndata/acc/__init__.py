@@ -280,7 +280,7 @@ class RefAcc[R: AdRef, I: Hashable, D: AnnDataLikeMetadataOnly, E = object, V = 
             Subclasses define which indices are valid.
         """
         idx = self.process_idx(idx)
-        return self.ref_class(self, idx)  # ty: ignore[invalid-argument-type]
+        return self.ref_class(self, idx)  # ty: ignore[invalid-argument-type]  # `RefAcc` is invariant in `R`, and `ref_class` can’t be typed to take `Self`
 
     @abc.abstractmethod
     def dims(self, idx: I, /) -> Axes:
@@ -1471,7 +1471,7 @@ def _drop_multi_slice(i: object, /) -> object:
 
 def _is_idx2d_list(idx: Idx2D | Idx2DList) -> TypeGuard[Idx2DList]:
     """Check if a 2D index contains a list in one of its dimensions."""
-    return any(_is_t_list(i, str | SupportsIndex) for i in idx)  # ty: ignore[invalid-argument-type]
+    return any(_is_t_list(i, str | SupportsIndex) for i in idx)  # ty: ignore[invalid-argument-type]  # `type[T]` can’t express unions (needs PEP 747 `TypeForm`)
 
 
 def _expand_idx2d_list(idx: Idx2DList) -> list[Idx2D]:

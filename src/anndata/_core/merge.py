@@ -292,7 +292,7 @@ def unify_dtypes[T: (pd.DataFrame, Dataset2D)](dfs: Iterable[T]) -> list[T]:
     for df in dfs:
         for col, dtype in new_dtypes.items():
             if col in df:
-                df[col] = df[col].astype(dtype)  # ty: ignore[invalid-assignment]
+                df[col] = df[col].astype(dtype)  # ty: ignore[invalid-assignment]  # https://github.com/astral-sh/ty/issues/3605
     return dfs
 
 
@@ -778,12 +778,12 @@ class Reindexer:
             ones = np.ones(len(self.new_pos), dtype=idxmtx_dtype)
             old_new = (np.asarray(self.old_pos), np.asarray(self.new_pos))
         shape_old_new = (len(self.old_idx), len(self.new_idx))
-        idxmtx = coo_cls(  # ty: ignore[no-matching-overload]
+        idxmtx = coo_cls(  # ty: ignore[no-matching-overload]  # `coo_cls` and the buffers both follow `is_gpu()`, which ty can’t correlate
             (ones, old_new if axis == 1 else old_new[::-1]),
             shape=shape_old_new if axis == 1 else shape_old_new[::-1],
             dtype=idxmtx_dtype,
         )
-        product = el @ idxmtx if axis == 1 else idxmtx @ el  # ty: ignore[unsupported-operator]
+        product = el @ idxmtx if axis == 1 else idxmtx @ el  # ty: ignore[unsupported-operator]  # see above
 
         if len(to_fill) > 0:
             # CSC/CSR can efficiently set whole columns/rows
@@ -1722,7 +1722,7 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
                 "Only specify this once."
             )
             raise TypeError(msg)
-        keys, adatas = list(adatas.keys()), list(adatas.values())  # ty: ignore[invalid-assignment]
+        keys, adatas = list(adatas.keys()), list(adatas.values())  # ty: ignore[invalid-assignment]  # a `Collection[AnnData]` that is also a `Mapping` has `AnnData` keys, so the union can’t be narrowed
     else:
         adatas = list(adatas)
 
@@ -1747,7 +1747,7 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
     # Label column
     label_col = pd.Categorical.from_codes(
         np.repeat(np.arange(len(adatas)), [a.shape[axis] for a in adatas]),
-        categories=pd.Index(keys),  # ty: ignore[no-matching-overload]
+        categories=pd.Index(keys),  # ty: ignore[no-matching-overload]  # pandas-stubs’ `Index` constructor doesn’t accept a `Collection[Hashable]`
     )
 
     # Combining indexes
@@ -1893,7 +1893,7 @@ def concat(  # noqa: PLR0912, PLR0913, PLR0915
             "not concatenating `.raw` attributes."
         )
         warn(msg, UserWarning)
-    return AnnData(**{  # ty: ignore[invalid-argument-type]
+    return AnnData(**{  # ty: ignore[invalid-argument-type]  # ty checks every value of a `**`-splatted dict against every parameter
         "layers": layers,
         axis_name: concat_annot,
         alt_axis_name: alt_annot,

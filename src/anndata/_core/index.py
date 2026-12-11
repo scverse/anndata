@@ -179,7 +179,7 @@ def _from_array(
             np.asarray(indexer).reshape(-1)
             if isinstance(indexer, np.matrix)
             else xp.reshape(indexer, (-1,))  # ty: ignore[invalid-argument-type, no-matching-overload]  # https://github.com/data-apis/array-api-compat/issues/485
-        )  # ty: ignore[invalid-assignment]
+        )  # ty: ignore[invalid-assignment]  # see above
     # https://github.com/numpy/numpy/issues/27545
     is_numpy_string = indexer.dtype == np.dtypes.StringDType()
     # MultiIndex objects are not turned into arrays in _normalize_index, so handle them explicitly
@@ -412,7 +412,7 @@ def _subset_dispatch(
     # Select as combination of indexes, not coordinates
     # Correcting for indexing behaviour of np.ndarray
     if all(isinstance(x, Iterable) for x in numpy_idx):
-        return a[np.ix_(*numpy_idx)]  # ty: ignore[no-matching-overload]
+        return a[np.ix_(*numpy_idx)]  # ty: ignore[no-matching-overload]  # https://github.com/astral-sh/ty/issues/521
     return a[numpy_idx]
 
 
@@ -494,7 +494,7 @@ def _subset_dataset2d(ds: Dataset2D, subset_idx: NumpySubsetIdx) -> Dataset2D:
 @_ensure_numpy_idx
 def _subset_awkarray(a: AwkArray, subset_idx: NumpySubsetIdx) -> AwkArray:
     if all(isinstance(x, Iterable) for x in subset_idx):
-        return a[np.ix_(*subset_idx)]  # ty: ignore[no-matching-overload]
+        return a[np.ix_(*subset_idx)]  # ty: ignore[no-matching-overload]  # see above
     return a[subset_idx]
 
 

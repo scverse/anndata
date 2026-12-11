@@ -112,7 +112,7 @@ def _compute_chunk(
 @singledispatch
 def get_chunksize(obj: object) -> tuple[int, ...]:
     if hasattr(obj, "chunks"):
-        return obj.chunks  # ty: ignore[invalid-explicit-return]
+        return obj.chunks  # ty: ignore[invalid-explicit-return]  # duck-typed via `hasattr`
     msg = "object of type {type(obj)} has no recognized chunks"
     raise ValueError(msg)
 
@@ -379,8 +379,8 @@ def read_categorical(
     elem_name = get_elem_name(elem)
     attrs: Mapping[str, Any] = elem.attrs
     return CategoricalArray(
-        codes=elem["codes"],  # ty: ignore[invalid-argument-type]
-        categories=elem["categories"],  # ty: ignore[invalid-argument-type]
+        codes=elem["codes"],  # ty: ignore[invalid-argument-type]  # `Group.__getitem__` can return a group or an array
+        categories=elem["categories"],  # ty: ignore[invalid-argument-type]  # `Group.__getitem__` can return a group or an array
         ordered=attrs["ordered"],
         base_path_or_zarr_group=base_path_or_zarr_group,
         elem_name=elem_name,
@@ -412,8 +412,8 @@ def read_nullable(
     else:
         values = elem["values"]
     return MaskedArray(
-        values=values,  # ty: ignore[invalid-argument-type]
-        mask=elem["mask"],  # ty: ignore[invalid-argument-type]
+        values=values,  # ty: ignore[invalid-argument-type]  # `Group.__getitem__` can return a group or an array
+        mask=elem["mask"],  # ty: ignore[invalid-argument-type]  # `Group.__getitem__` can return a group or an array
         dtype_str=encoding_type,
         base_path_or_zarr_group=base_path_or_zarr_group,
         elem_name=elem_name,

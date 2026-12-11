@@ -648,7 +648,7 @@ def test_wrong_formats(tmp_path: Path):
             "dense", data=np.random.random((100, 100)), shape=(100, 100)
         )
     with pytest.raises(NotImplementedError):
-        disk_mtx.append(disk_dense)  # ty: ignore[invalid-argument-type]
+        disk_mtx.append(disk_dense)  # ty: ignore[invalid-argument-type]  # deliberately invalid
 
     post_checks = disk_mtx.to_memory()
 

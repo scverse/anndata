@@ -175,7 +175,7 @@ class ArrayView(_SetItemMixin, np.ndarray):
         # it’s a structured array
         return self.dtype.names or ()
 
-    def copy(  # ty: ignore[incompatible-method-override]
+    def copy(  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         self, order: Literal["K", "A", "C", "F"] | None = "C"
     ) -> np.ndarray:
         # we want a conventional array
@@ -228,36 +228,36 @@ class DaskArrayView(_SetItemMixin, DaskArray):
 # `test_deepcopy_subset` checks. scipy declares `copy() -> Self`, so these are
 # genuine Liskov violations that cannot be expressed — hence the ignores.
 class SparseCSRMatrixView(_ViewMixin, sparse.csr_matrix):
-    def copy(self) -> sparse.csr_matrix:  # ty: ignore[incompatible-method-override]
+    def copy(self) -> sparse.csr_matrix:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return sparse.csr_matrix(self).copy()
 
 
 class SparseCSCMatrixView(_ViewMixin, sparse.csc_matrix):
-    def copy(self) -> sparse.csc_matrix:  # ty: ignore[incompatible-method-override]
+    def copy(self) -> sparse.csc_matrix:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return sparse.csc_matrix(self).copy()
 
 
 class SparseCSRArrayView(_ViewMixin, sparse.csr_array):
-    def copy(self) -> sparse.csr_array:  # ty: ignore[incompatible-method-override]
+    def copy(self) -> sparse.csr_array:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return sparse.csr_array(self).copy()
 
 
 class SparseCSCArrayView(_ViewMixin, sparse.csc_array):
-    def copy(self) -> sparse.csc_array:  # ty: ignore[incompatible-method-override]
+    def copy(self) -> sparse.csc_array:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return sparse.csc_array(self).copy()
 
 
-class CupySparseCSRView(_ViewMixin, CupyCSRMatrix):  # ty: ignore[lost-keyword-for-regular-parameter]
-    def copy(self) -> CupyCSRMatrix:  # ty: ignore[incompatible-method-override]
+class CupySparseCSRView(_ViewMixin, CupyCSRMatrix):  # ty: ignore[lost-keyword-for-regular-parameter]  # bases name `__setitem__`’s parameters differently; nobody passes them by keyword
+    def copy(self) -> CupyCSRMatrix:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return CupyCSRMatrix(self).copy()
 
 
-class CupySparseCSCView(_ViewMixin, CupyCSCMatrix):  # ty: ignore[lost-keyword-for-regular-parameter]
-    def copy(self) -> CupyCSCMatrix:  # ty: ignore[incompatible-method-override]
+class CupySparseCSCView(_ViewMixin, CupyCSCMatrix):  # ty: ignore[lost-keyword-for-regular-parameter]  # bases name `__setitem__`’s parameters differently; nobody passes them by keyword
+    def copy(self) -> CupyCSCMatrix:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return CupyCSCMatrix(self).copy()
 
 
-class CupyArrayView(_ViewMixin, CupyArray):  # ty: ignore[lost-keyword-for-regular-parameter]
+class CupyArrayView(_ViewMixin, CupyArray):  # ty: ignore[lost-keyword-for-regular-parameter]  # bases name `__setitem__`’s parameters differently; nobody passes them by keyword
     def __new__(
         cls,
         input_array: ArrayLike,
@@ -398,7 +398,7 @@ def as_view_df(
         for col in df.columns:
             if isinstance(df[col].dtype, pd.CategoricalDtype):
                 ruc(df, col)
-    return DataFrameView(df, view_args=view_args)  # ty: ignore[no-matching-overload]
+    return DataFrameView(df, view_args=view_args)  # ty: ignore[no-matching-overload]  # pandas-stubs type `DataFrame.__new__`, which doesn’t know subclasses’ `__init__` parameters
 
 
 def _as_view_wrap[T](
@@ -437,7 +437,7 @@ if find_spec("awkward") or TYPE_CHECKING:
     _registry: weakref.WeakValueDictionary[str, AnnData] = weakref.WeakValueDictionary()
     _PARAM_NAME = "_view_args"
 
-    class AwkwardArrayView(_ViewMixin, AwkArray):  # ty: ignore[lost-keyword-for-regular-parameter]
+    class AwkwardArrayView(_ViewMixin, AwkArray):  # ty: ignore[lost-keyword-for-regular-parameter]  # bases name `__setitem__`’s parameters differently; nobody passes them by keyword
         @property
         def _view_args(self):
             """Override _view_args to retrieve the values from awkward arrays parameters.
@@ -535,7 +535,7 @@ def _resolve_idx_array_api(
                 axis=1,
             )
         old = xp.nonzero(old)[0]  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
-    return old[new]  # ty: ignore[invalid-argument-type]
+    return old[new]  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
 
 
 @_resolve_idx.register(np.ndarray)

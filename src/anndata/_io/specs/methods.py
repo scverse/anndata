@@ -698,12 +698,12 @@ def write_basic_dask_dask_dense(
                     else {"chunks": zarr_chunks, "shards": dask_chunks}
                 ),
             }
-        g = f.require_array(k, shape=elem.shape, dtype=elem.dtype, **dataset_kwargs)  # ty: ignore[invalid-argument-type]
+        g = f.require_array(k, shape=elem.shape, dtype=elem.dtype, **dataset_kwargs)  # ty: ignore[invalid-argument-type]  # ty checks every value of the `**`-splatted `dataset_kwargs` against every parameter
     # use threaded scheduler with dask<=2025.3.0 avoid "Could not serialize object of type HighLevelGraph" error
     if isinstance(f, h5py.Group) or Version(version("dask")) <= Version("2025.3.0"):
-        da.store(elem, g, scheduler="threads")  # ty: ignore[invalid-argument-type]
+        da.store(elem, g, scheduler="threads")  # ty: ignore[invalid-argument-type]  # dask types `targets` as `ArrayLike` but only needs `__setitem__`, and zarr’s `__array__` returns `NDArrayLike`
     else:
-        da.store(elem, g)  # ty: ignore[invalid-argument-type]
+        da.store(elem, g)  # ty: ignore[invalid-argument-type]  # see above
 
 
 @_REGISTRY.register_read(h5py.Dataset, IOSpec("array", "0.2.0"))

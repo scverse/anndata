@@ -162,10 +162,11 @@ class Raw:
             case AdRef():
                 # `RefAcc.get` has no official `Raw` support, but works for the accessors it has
                 return index.acc.get(self, index.idx)
-            case (AnnData() as parent, idx):
-                return self._getitem(idx, parent=parent)  # ty: ignore[invalid-argument-type]
+            # not a sequence pattern: that would also match lists and `Sequence` subclasses of `int` etc.
+            case tuple((AnnData() as parent, idx)):
+                return self._getitem(idx, parent=parent)
             case _:
-                return self._getitem(index)  # ty: ignore[invalid-argument-type]
+                return self._getitem(index)  # ty: ignore[invalid-argument-type]  # https://github.com/astral-sh/ty/issues/5285
 
     def _getitem(
         self, index: _Index[IndexManager], *, parent: AnnData | None = None

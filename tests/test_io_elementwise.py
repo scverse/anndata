@@ -582,7 +582,7 @@ def bad_sparray(request: pytest.FixtureRequest):
         case "indices-data":
             m.indices = np.zeros(len(m.indices) * 2, dtype=m.indices.dtype)
         case "shape":
-            m._shape = (10**11, m.shape[1])  # ty: ignore[missing-attribute]
+            m._shape = (10**11, m.shape[1])  # ty: ignore[missing-attribute]  # scipy-stubs don’t declare the private `_shape`
         case _:
             pytest.fail(f"Unknown matrix type: {request.param}")
     return m
@@ -725,7 +725,7 @@ def test_write_indices_min(
     # The above tests should be enough to capture the desired equality checks so this is mostly for being extra sure.
     # See https://github.com/scipy/scipy/issues/23826
     if not (format == "csc" and num_minor_axis > np.iinfo(np.uint16).max + 1):
-        assert (result != X).nnz == 0  # ty: ignore[missing-union-attribute]
+        assert (result != X).nnz == 0  # ty: ignore[missing-union-attribute]  # `!=` on sparse matrices isn’t typed as returning a sparse matrix
 
 
 def test_io_spec_raw(store):

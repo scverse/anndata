@@ -638,21 +638,26 @@ class AlignedMappingProperty[A: AlignedActual, V: AlignedView, K: (str, str | No
         if isinstance(obj, AnnData) and obj.is_view:  # only `AnnData` can be a view
             obj._init_as_actual(obj.copy())
         prev = getattr(obj, f"_{self.name}", None)
-        if issubclass(self.cls, LayersBase):
-            if None in value:
-                if value[None] is None:
-                    value = {k: v for k, v in value.items() if k is not None}
-            elif prev is not None and (x := prev.get(None)) is not None:
-                warn(
-                    "Assigning to `.layers` without a `None` key currently "
-                    "preserves `.X` (stored under the `None` key), but a "
-                    "future release may drop it. Include `.X` explicitly as "
-                    "`{None: adata.X, ...}` to keep it, or `{None: None, ...}` "
-                    "to drop it and silence this warning.",
-                    FutureWarning,
-                )
-                value = {**value, None: x}  # ty: ignore[invalid-assignment]
-        setattr(obj, f"_{self.name}", value)
+        if not issubclass(self.cls, LayersBase):
+            setattr(obj, f"_{self.name}", value)
+            return
+
+        # only `layers` has `K = str | None`, and allows `{None: None}` to drop `.X`
+        layers: dict[str | None, AlignedArray | None] = dict(value)
+        if None in layers:
+            if layers[None] is None:
+                del layers[None]
+        elif prev is not None and (x := prev.get(None)) is not None:
+            warn(
+                "Assigning to `.layers` without a `None` key currently "
+                "preserves `.X` (stored under the `None` key), but a "
+                "future release may drop it. Include `.X` explicitly as "
+                "`{None: adata.X, ...}` to keep it, or `{None: None, ...}` "
+                "to drop it and silence this warning.",
+                FutureWarning,
+            )
+            layers[None] = x
+        setattr(obj, f"_{self.name}", layers)
 
     def __delete__(self, obj: AnnData) -> None:
         if issubclass(self.cls, LayersBase) and (

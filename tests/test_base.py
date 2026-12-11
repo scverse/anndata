@@ -588,8 +588,8 @@ def test_slicing_pd(cls: Callable[[pd.Series], Index1D]):
     )
     df = pd.DataFrame(dict(a=["1", "2", "2"]))
     df1 = pd.DataFrame(dict(b=["1", "2"]))
-    assert adata[cls(df["a"]) == "2"].X.tolist() == [[3, 4], [5, 6]]  # ty: ignore[missing-union-attribute]
-    assert adata[:, cls(df1["b"]) == "2"].X.tolist() == [[2], [4], [6]]  # ty: ignore[missing-union-attribute]
+    assert adata[cls(df["a"]) == "2"].X.tolist() == [[3, 4], [5, 6]]  # ty: ignore[missing-union-attribute]  # `X` can be any `AlignedArray`
+    assert adata[:, cls(df1["b"]) == "2"].X.tolist() == [[2], [4], [6]]  # ty: ignore[missing-union-attribute]  # see above
 
 
 def test_strings_to_categoricals() -> None:

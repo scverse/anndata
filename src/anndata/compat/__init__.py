@@ -493,7 +493,7 @@ def _clean_uns(adata: AnnData) -> None:
             # hack to maybe find the axis the categories were for
             if not np.all(codes < len(cats)):
                 continue
-            ann[name] = pd.Categorical.from_codes(codes, cats)  # ty: ignore[no-matching-overload]
+            ann[name] = pd.Categorical.from_codes(codes, cats)  # ty: ignore[no-matching-overload]  # `cats` comes from `uns`, so it’s untyped
             k_to_delete.add(cats_name)
     for cats_name in k_to_delete:
         del adata.uns[cats_name]
