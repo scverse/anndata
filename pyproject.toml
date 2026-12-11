@@ -38,7 +38,7 @@ classifiers = [
 ]
 dynamic = [ "version" ]
 dependencies = [
-    "array-api-compat>=1.7.1",
+    "array-api-compat>=1.10",
     "h5py>=3.12",
     "legacy-api-wrap",
     "natsort",
