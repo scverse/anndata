@@ -73,7 +73,7 @@ class ZarrOrHDF5Wrapper[K: h5py.Dataset | H5AsTypeView | zarr.Array](XZarrArrayW
             key_mask = np.zeros(self._array.shape).astype("bool")
             key_mask[idx] = True
             return self._array[key_mask]
-        return self._array[idx]
+        return self._array[idx]  # ty: ignore[invalid-argument-type]  # ty can’t resolve `__getitem__` on the constrained `K`
 
 
 class CategoricalArray[K: (h5py.Dataset, zarr.Array)](XBackendArray):
@@ -179,7 +179,7 @@ class MaskedArray[K: (h5py.Dataset | H5AsTypeView, zarr.Array)](XBackendArray):
         cls: Callable[..., pd.api.extensions.ExtensionArray] = (
             self.dtype.construct_array_type()
         )
-        return PandasExtensionArray(cls(values, mask))
+        return PandasExtensionArray(cls(values, mask))  # ty: ignore[too-many-positional-arguments]
 
     @cached_property
     def dtype(self) -> BaseMaskedDtype | np.dtypes.StringDType[NAType]:

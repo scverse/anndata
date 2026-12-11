@@ -46,12 +46,12 @@ def test_amgibuous_keys_obs(adata: ad.AnnData, key: str) -> None:
     assert key in adata.var.columns
 
     with pytest.raises(ValueError, match=r".*obs_names.*var\.columns"):
-        adata.var_vector(key)
+        adata.var_vector(key)  # ty: ignore[deprecated]
     with pytest.raises(ValueError, match=r".*obs_names.*var\.columns"):
-        adata.var_vector(key, layer="layer")
+        adata.var_vector(key, layer="layer")  # ty: ignore[deprecated]
 
-    assert list(adata.obs[key]) == list(asarray(adata.obs_vector(key)))
-    assert list(adata.obs[key]) == list(asarray(adata.obs_vector(key, layer="layer")))
+    assert list(adata.obs[key]) == list(asarray(adata.obs_vector(key)))  # ty: ignore[deprecated]
+    assert list(adata.obs[key]) == list(asarray(adata.obs_vector(key, layer="layer")))  # ty: ignore[deprecated]
 
     raw = adata.raw
     assert raw is not None
@@ -66,12 +66,12 @@ def test_amgibuous_keys_var(adata: ad.AnnData, key: str) -> None:
     assert key in adata.obs.columns
 
     with pytest.raises(ValueError, match=r".*var_names.*obs\.columns.*"):
-        adata.obs_vector(key)
+        adata.obs_vector(key)  # ty: ignore[deprecated]
     with pytest.raises(ValueError, match=r".*var_names.*obs\.columns.*"):
-        adata.obs_vector(key, layer="layer")
+        adata.obs_vector(key, layer="layer")  # ty: ignore[deprecated]
 
-    assert list(adata.var[key]) == list(asarray(adata.var_vector(key)))
-    assert list(adata.var[key]) == list(asarray(adata.var_vector(key, layer="layer")))
+    assert list(adata.var[key]) == list(asarray(adata.var_vector(key)))  # ty: ignore[deprecated]
+    assert list(adata.var[key]) == list(asarray(adata.var_vector(key, layer="layer")))  # ty: ignore[deprecated]
 
     raw = adata.raw
     assert raw is not None

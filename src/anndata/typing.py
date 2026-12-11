@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 _M = TypeVar("_M", bound=IndexManager, default=Never)
 _I = TypeVar("_I")
 _Index1DNormBase: TypeAlias = (  # noqa: UP040
-    slice | NDArray[np.bool_] | NDArray[np.integer] | SupportsArrayApiBase
+    slice | NDArray[np.bool] | NDArray[np.integer] | SupportsArrayApiBase
 )
 _Index1DNorm: TypeAlias = _Index1DNormBase | _M  # noqa: PYI047
 # TODO: pd.Index[???]
@@ -47,7 +47,7 @@ type Index1D = (
     # 0D index
     int
     | str
-    | np.int64
+    | np.integer
     # normalized 1D idex
     | _Index1DNormBase
     # different containers for mask, obs/varnames, or numerical index,
@@ -57,6 +57,7 @@ type Index1D = (
     | pd.Series  # bool, int, str
     | pd.Index
     | pd.api.extensions.ExtensionArray  # bool | int | str
+    | XDataArray  # bool | int | str
     | NDArray[np.str_]
     | np.matrix  # bool
     | CSMatrix  # bool
@@ -108,11 +109,10 @@ type AlignedArray = (
     | abc.CSCDataset
     | AwkArray
     | XDataArray
-    | Dataset2D
 )
 """Every array-like data structure anndata accepts, i.e. the full set of array types that can be stored in `X`, `layers`, and `{obs,var}{m,p}`."""
 
-type AlignedAny = AlignedArray | pd.DataFrame
+type AlignedAny = AlignedArray | pd.DataFrame | Dataset2D
 """Every data structure that can be stored in `obsm` and `varm`."""
 
 _StorableArrayOrScalar: TypeAlias = AlignedArray | pd.DataFrame | np.number | str  # noqa: UP040

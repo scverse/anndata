@@ -73,7 +73,7 @@ def view_update(adata_view: AnnData, attr_name: str, keys: tuple[str, ...]):
 if TYPE_CHECKING:
 
     class _SupportsSetItem:
-        def __setitem__(self, idx: object, value: object) -> None: ...
+        def __setitem__(self, key: object, value: object) -> None: ...
 
 else:
     _SupportsSetItem = object
@@ -92,9 +92,9 @@ class _SetItemMixin(_SupportsSetItem):
 
     _view_args: ElementRef | None
 
-    def __setitem__(self, idx: object, value: object) -> None:
+    def __setitem__(self, key: object, value: object) -> None:
         if self._view_args is None:
-            super().__setitem__(idx, value)
+            super().__setitem__(key, value)
         else:
             msg = (
                 f"Trying to modify attribute `.{self._view_args.attrname}` of view, "
@@ -102,7 +102,7 @@ class _SetItemMixin(_SupportsSetItem):
             )
             warn(msg, ImplicitModificationWarning)
             with view_update(*self._view_args) as container:
-                container[idx] = value
+                container[key] = value
 
 
 class _ViewMixin(_SetItemMixin):
@@ -175,11 +175,11 @@ class ArrayView(_SetItemMixin, np.ndarray):
         # it’s a structured array
         return self.dtype.names or ()
 
-    def copy(  # type: ignore[override]
+    def copy(  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         self, order: Literal["K", "A", "C", "F"] | None = "C"
     ) -> np.ndarray:
         # we want a conventional array
-        return np.array(self)
+        return np.array(self, order=order)
 
     def toarray(self) -> np.ndarray:
         return self.copy()
@@ -226,41 +226,38 @@ class DaskArrayView(_SetItemMixin, DaskArray):
 # Each `copy` below returns the unwrapped type rather than `Self`, which is what
 # https://github.com/scverse/anndata/issues/656 asks for and what
 # `test_deepcopy_subset` checks. scipy declares `copy() -> Self`, so these are
-# genuine Liskov violations that cannot be expressed — hence `[override]`.
-# `csr_matrix` also inherits two incompatible `__mul__`/`__rmul__` (matrix
-# multiplication from `spmatrix`, elementwise from `_spbase`); mypy only reports
-# that for a class with a second base, hence `[misc]`.
-class SparseCSRMatrixView(_ViewMixin, sparse.csr_matrix):  # type: ignore[misc]
-    def copy(self) -> sparse.csr_matrix:  # type: ignore[override]
+# genuine Liskov violations that cannot be expressed — hence the ignores.
+class SparseCSRMatrixView(_ViewMixin, sparse.csr_matrix):
+    def copy(self) -> sparse.csr_matrix:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return sparse.csr_matrix(self).copy()
 
 
 class SparseCSCMatrixView(_ViewMixin, sparse.csc_matrix):
-    def copy(self) -> sparse.csc_matrix:  # type: ignore[override]
+    def copy(self) -> sparse.csc_matrix:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return sparse.csc_matrix(self).copy()
 
 
 class SparseCSRArrayView(_ViewMixin, sparse.csr_array):
-    def copy(self) -> sparse.csr_array:  # type: ignore[override]
+    def copy(self) -> sparse.csr_array:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return sparse.csr_array(self).copy()
 
 
 class SparseCSCArrayView(_ViewMixin, sparse.csc_array):
-    def copy(self) -> sparse.csc_array:  # type: ignore[override]
+    def copy(self) -> sparse.csc_array:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return sparse.csc_array(self).copy()
 
 
-class CupySparseCSRView(_ViewMixin, CupyCSRMatrix):
-    def copy(self) -> CupyCSRMatrix:  # type: ignore[override]
+class CupySparseCSRView(_ViewMixin, CupyCSRMatrix):  # ty: ignore[lost-keyword-for-regular-parameter]  # bases name `__setitem__`’s parameters differently; nobody passes them by keyword
+    def copy(self) -> CupyCSRMatrix:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return CupyCSRMatrix(self).copy()
 
 
-class CupySparseCSCView(_ViewMixin, CupyCSCMatrix):
-    def copy(self) -> CupyCSCMatrix:  # type: ignore[override]
+class CupySparseCSCView(_ViewMixin, CupyCSCMatrix):  # ty: ignore[lost-keyword-for-regular-parameter]  # bases name `__setitem__`’s parameters differently; nobody passes them by keyword
+    def copy(self) -> CupyCSCMatrix:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return CupyCSCMatrix(self).copy()
 
 
-class CupyArrayView(_ViewMixin, CupyArray):
+class CupyArrayView(_ViewMixin, CupyArray):  # ty: ignore[lost-keyword-for-regular-parameter]  # bases name `__setitem__`’s parameters differently; nobody passes them by keyword
     def __new__(
         cls,
         input_array: ArrayLike,
@@ -401,7 +398,7 @@ def as_view_df(
         for col in df.columns:
             if isinstance(df[col].dtype, pd.CategoricalDtype):
                 ruc(df, col)
-    return DataFrameView(df, view_args=view_args)
+    return DataFrameView(df, view_args=view_args)  # ty: ignore[no-matching-overload]  # pandas-stubs type `DataFrame.__new__`, which doesn’t know subclasses’ `__init__` parameters
 
 
 def _as_view_wrap[T](
@@ -440,7 +437,7 @@ if find_spec("awkward") or TYPE_CHECKING:
     _registry: weakref.WeakValueDictionary[str, AnnData] = weakref.WeakValueDictionary()
     _PARAM_NAME = "_view_args"
 
-    class AwkwardArrayView(_ViewMixin, AwkArray):
+    class AwkwardArrayView(_ViewMixin, AwkArray):  # ty: ignore[lost-keyword-for-regular-parameter]  # bases name `__setitem__`’s parameters differently; nobody passes them by keyword
         @property
         def _view_args(self):
             """Override _view_args to retrieve the values from awkward arrays parameters.
@@ -471,7 +468,7 @@ if find_spec("awkward") or TYPE_CHECKING:
 
     @_as_view_dispatch.register
     def as_view_awkarray(array: AwkArray, view_args: ViewArgs, /) -> AwkArray:
-        parent, attrname, keys = ElementRef(*view_args)
+        parent, attrname, keys = ElementRef(*view_args)  # ty: ignore[invalid-argument-type]  # https://github.com/astral-sh/ty/issues/5278
         parent_key = f"target-{id(parent)}"
         _registry[parent_key] = parent
         # TODO: See https://github.com/scverse/anndata/pull/647#discussion_r963494798_ for more details and
@@ -532,21 +529,21 @@ def _resolve_idx_array_api(
     if xp.isdtype(old.dtype, "bool"):
         if xp.isdtype(new.dtype, "bool"):
             n = known_dim(old.shape[0])
-            selected = xp.nonzero(old)[0][new]  # type: ignore[arg-type, index]  # https://github.com/data-apis/array-api-compat/issues/485
+            selected = xp.nonzero(old)[0][new]  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
             return xp.any(
                 xp.arange(n)[:, None] == selected[None, :],
                 axis=1,
             )
-        old = xp.nonzero(old)[0]  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
-    return old[new]
+        old = xp.nonzero(old)[0]  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
+    return old[new]  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
 
 
 @_resolve_idx.register(np.ndarray)
 def _resolve_idx_ndarray(
-    old: NDArray[np.bool_] | NDArray[np.integer],
+    old: NDArray[np.bool] | NDArray[np.integer],
     new: _Index1DNorm[IndexManager],
     l: int,
-) -> NDArray[np.bool_] | NDArray[np.integer]:
+) -> NDArray[np.bool] | NDArray[np.integer]:
     if not isinstance(new, slice | np.ndarray):
         # `old` is a numpy index, so the resolved index has to be one, too
         new = np.asarray(new)

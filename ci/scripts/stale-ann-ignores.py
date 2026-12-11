@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tomllib
 from collections import defaultdict
+from functools import reduce
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent.parent
@@ -21,9 +22,11 @@ TABLE = "tool.ruff.lint.extend-per-file-ignores"
 
 
 def main() -> int:
-    ignores: dict[str, list[str]] = tomllib.loads((ROOT / "pyproject.toml").read_text())
-    for key in TABLE.split("."):
-        ignores = ignores[key]  # type: ignore[assignment]  # nested tables
+    ignores: dict[str, list[str]] = reduce(
+        dict.__getitem__,
+        TABLE.split("."),
+        tomllib.loads((ROOT / "pyproject.toml").read_text()),
+    )
 
     # which of the listed codes each file actually violates, without the table applied.
     # `--config` overrides can only add to the table, so skip the config file entirely

@@ -304,7 +304,7 @@ def test_set_full_df(adata: AnnData) -> None:
 )
 def test_set_unsupported(adata: AnnData, index: object, exc: type[Exception]) -> None:
     with pytest.raises(exc):
-        adata[index] = 0  # type: ignore[index]
+        adata[index] = 0  # ty: ignore[invalid-assignment]  # deliberately invalid
 
 
 def test_set_unsettable(adata: AnnData, tmp_path: Path) -> None:

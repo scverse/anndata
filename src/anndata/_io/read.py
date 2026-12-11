@@ -179,7 +179,7 @@ def read_mtx(filename: PathLike[str] | str, dtype: str = "float32") -> AnnData:
     if Version(version("scipy")) >= Version("1.18.0rc1"):
         X = mmread(path, spmatrix=True)
     else:
-        X = mmread(path)
+        X = mmread(path)  # ty: ignore[deprecated]
     from scipy.sparse import csr_matrix
 
     return AnnData(csr_matrix(X.astype(dtype)))
@@ -211,7 +211,7 @@ def read_text(
     dtype
         Numpy data type.
     """
-    if not isinstance(filename, PathLike | str | bytes):
+    if not isinstance(filename, PathLike | str):
         return _read_text(
             filename, delimiter, first_column_names=first_column_names, dtype=dtype
         )

@@ -17,7 +17,7 @@ import h5py
 import numpy as np
 import pandas as pd
 import zarr
-from array_api_compat import array_namespace, is_array_api_obj, is_writeable_array  # type:ignore[attr-defined]
+from array_api_compat import array_namespace, is_array_api_obj, is_writeable_array  # ty:ignore[missing-module-member]
 from natsort import natsorted
 from pandas.api.types import infer_dtype
 from scverse_misc import Deprecation, deprecated
@@ -81,6 +81,7 @@ from .views import (
 from .xarray import Dataset2D
 
 if TYPE_CHECKING:
+    from collections.abc import Hashable
     from os import PathLike
     from typing import Any, ClassVar, Literal
 
@@ -979,7 +980,7 @@ class AnnData:  # noqa: PLW1641
             ),
         )
     )
-    def obs_keys(self) -> list[str]:
+    def obs_keys(self) -> list[Hashable]:
         """List keys of observation annotation :attr:`obs`."""
         return list(self._obs.keys())
 
@@ -992,7 +993,7 @@ class AnnData:  # noqa: PLW1641
             ),
         )
     )
-    def var_keys(self) -> list[str]:
+    def var_keys(self) -> list[Hashable]:
         """List keys of variable annotation :attr:`var`."""
         return list(self._var.keys())
 
@@ -2017,7 +2018,7 @@ class AnnData:  # noqa: PLW1641
             raise ValueError(msg)
         start = 0
         n = self.n_obs
-        for _ in range(int(n // chunk_size)):
+        for _ in range(n // chunk_size):
             end = start + chunk_size
             yield (X[start:end], start, end)
             start = end
