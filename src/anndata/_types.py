@@ -10,16 +10,17 @@ import h5py
 import zarr
 
 from . import typing
-from .utils import set_module
+from .utils import get_literal_members, set_module
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Awaitable, Mapping
     from typing import Any, TypeAlias
 
     from anndata._core.xarray import Dataset2D
     from anndata.typing import Index, Storable
 
     from ._io.specs.registry import (
+        AsyncReader,
         IOSpec,
         LazyDataStructures,
         LazyReader,
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
 
 
 __all__ = [
+    "ANNDATA_ELEMS",
     "AnnDataElem",
     "Dataset2DIlocIndexer",
     "Read",
@@ -40,6 +42,8 @@ __all__ = [
     "WriteCallback",
     "_ArrayStorageType",
     "_GroupStorageType",
+    "_ReadAsync",
+    "_ReadAsyncInternal",
     "_ReadInternal",
     "_ReadLazyInternal",
     "_WriteInternal",
@@ -59,6 +63,14 @@ class Dataset2DIlocIndexer(Protocol):
 
 class _ReadInternal[S: StorageType, RWAble: typing.RWAble](Protocol):
     def __call__(self, elem: S, /, *, _reader: Reader) -> RWAble: ...
+
+
+class _ReadAsyncInternal[S, RWAble: typing.RWAble](Protocol):
+    def __call__(self, elem: S, /, *, _reader: AsyncReader) -> Awaitable[RWAble]: ...
+
+
+class _ReadAsync[S, RWAble: typing.RWAble](Protocol):
+    def __call__(self, elem: S, /) -> Awaitable[RWAble]: ...
 
 
 class _ReadLazyInternal[S: StorageType](Protocol):
@@ -225,6 +237,7 @@ type AnnDataElem = Literal[
     "raw",
     "uns",
 ]
+ANNDATA_ELEMS: tuple[AnnDataElem, ...] = get_literal_members(AnnDataElem)
 
 type Join_T = Literal["inner", "outer"]
 

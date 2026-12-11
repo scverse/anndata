@@ -37,7 +37,9 @@ if TYPE_CHECKING:
     from ..typing import RWAble
     from .specs.registry import IOSpec, Writer
 
-    Storage = StorageType | BaseCompressedSparseDataset
+    Storage = (
+        StorageType | BaseCompressedSparseDataset | zarr.AsyncGroup | zarr.AsyncArray
+    )
 
 
 # -------------------------------------------------------------------------------
@@ -459,6 +461,11 @@ def add_key_note(
     e.add_note(msg)
 
 
+def add_read_key_note(e: BaseException, store: Storage) -> None:
+    path, key = _get_display_path(store).rsplit("/", 1)
+    add_key_note(e, store, path or "/", key, "read")
+
+
 def report_read_key_on_error(func):
     """\
     A decorator for hdf5/zarr element reading which makes keys involved in errors get reported.
@@ -490,8 +497,7 @@ def report_read_key_on_error(func):
         try:
             return func(*args, **kwargs)
         except Exception as e:
-            path, key = _get_display_path(store).rsplit("/", 1)
-            add_key_note(e, store, path or "/", key, "read")
+            add_read_key_note(e, store)
             raise
 
     return func_wrapper
@@ -573,7 +579,7 @@ class IndexedLayout(_IndexedLayout, Enum):
     DICT = ("dict", "0.2.0", "keys", "dict:keys", "item")
 
     @classmethod
-    def of(cls, group: _GroupStorageType) -> IndexedLayout | None:
+    def of(cls, group: _GroupStorageType | zarr.AsyncGroup) -> IndexedLayout | None:
         """Get the layout `group` uses, if any."""
         spec = (group.attrs.get("encoding-type"), group.attrs.get("encoding-version"))
         return next(
@@ -683,8 +689,13 @@ class DfChildren:
     columns: list[DfChild[str]]
 
 
-def df_children(group: _GroupStorageType) -> DfChildren:
-    """Get the index and columns of a `dataframe` encoded group."""
+def df_children(
+    group: _GroupStorageType | zarr.AsyncGroup, names: Sequence[str] | None = None
+) -> DfChildren:
+    """Get the index and columns of a `dataframe` encoded group.
+
+    Pass `names` if already read from an :class:`IndexedLayout` group, which an `AsyncGroup` requires.
+    """
     from ..compat import _read_attr
 
     if (layout := IndexedLayout.of(group)) is None:
@@ -694,7 +705,8 @@ def df_children(group: _GroupStorageType) -> DfChildren:
             DfChild(None if idx == "_index" else idx, idx),
             [DfChild(c, c) for c in col_order],
         )
-    names = layout.read_names(group)
+    if names is None:
+        names = layout.read_names(cast("_GroupStorageType", group))
     cols = [DfChild(n, layout.child_key(i)) for i, n in enumerate(names)]
     if (i_idx := group.attrs.get("df:index")) is None:
         return DfChildren(None, cols)

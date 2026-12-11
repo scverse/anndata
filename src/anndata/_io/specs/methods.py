@@ -10,7 +10,7 @@ from functools import partial, wraps
 from importlib.metadata import version
 from itertools import product
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, cast
 
 import h5py
 import numpy as np
@@ -70,6 +70,7 @@ if TYPE_CHECKING:
 
     from anndata import acc
     from anndata._core.sparse_dataset import BackedSparseMatrix
+    from anndata._io.utils import DfChildren
     from anndata._types import _ArrayStorageType, _GroupStorageType, _WriteInternal
     from anndata.compat import CSArray, CSMatrix, CupyCSMatrix
     from anndata.typing import RWAble, Storable, _StorableArrayOrScalar
@@ -832,7 +833,10 @@ def _to_hdf5_vlen_strings(value: np.ndarray) -> np.ndarray:
 def read_recarray(
     d: _ArrayStorageType, *, _reader: Reader
 ) -> np.recarray | npt.NDArray:
-    value = np.asarray(d[()])
+    return _recarray_from_raw(np.asarray(d[()]))
+
+
+def _recarray_from_raw(value: np.ndarray) -> np.recarray | npt.NDArray:
     return _decode_structured_array(
         _from_fixed_length_strings(value), dtype=value.dtype
     )
@@ -1125,13 +1129,17 @@ def write_awkward(
 @_REGISTRY.register_read(h5py.Group, IOSpec("awkward-array", "0.1.0"))
 @_REGISTRY.register_read(zarr.Group, IOSpec("awkward-array", "0.1.0"))
 def read_awkward(elem: _GroupStorageType, *, _reader: Reader) -> AwkArray:
+    container = {k: _reader.read_elem(elem[k]) for k in elem}
+    return _awkward_from_parts(container, elem.attrs)
+
+
+def _awkward_from_parts(
+    container: Mapping[str, Any], attrs: Mapping[str, Any]
+) -> AwkArray:
     from anndata.compat import awkward as ak
 
-    attrs: Mapping[str, Any] = elem.attrs
     form = _read_attr(attrs, "form")
     length = _read_attr(attrs, "length")
-    container = {k: _reader.read_elem(elem[k]) for k in elem}
-
     return ak.from_buffers(form, int(length), container)
 
 
@@ -1250,14 +1258,28 @@ del store_type, df_type
 @_REGISTRY.register_read(zarr.Group, IOSpec("dataframe", "0.3.0"))
 def read_dataframe(elem: _GroupStorageType, *, _reader: Reader) -> pd.DataFrame:
     children = df_children(elem)
-    idx, columns = children.index, children.columns
+    idx = children.index
+    return _dataframe_from_parts(
+        children,
+        {k: _reader.read_elem(elem[k]) for _, k in children.columns},
+        read_df_index(elem) if idx is None else _reader.read_elem(elem[idx.key]),
+    )
+
+
+def _dataframe_from_parts(
+    children: DfChildren,
+    data: Mapping[str, Any],
+    index: pd.Index | np.ndarray | pd.api.extensions.ExtensionArray,
+) -> pd.DataFrame:
+    """Build a dataframe from its `children`’s `data` by key and its `index`."""
+    columns = children.columns
     df = pd.DataFrame(
-        {name: _reader.read_elem(elem[k]) for name, k in columns},
-        index=read_df_index(elem) if idx is None else _reader.read_elem(elem[idx.key]),
+        {name: data[k] for name, k in columns},
+        index=index,
         columns=[name for name, _ in columns] or None,
     )
-    if idx is not None:
-        df.index.name = idx.name
+    if children.index is not None:
+        df.index.name = children.index.name
     return df
 
 
@@ -1363,10 +1385,21 @@ def write_categorical(
 @_REGISTRY.register_read(h5py.Group, IOSpec("categorical", "0.2.0"))
 @_REGISTRY.register_read(zarr.Group, IOSpec("categorical", "0.2.0"))
 def read_categorical(elem: _GroupStorageType, *, _reader: Reader) -> pd.Categorical:
+    return _categorical_from_parts(
+        _reader.read_elem(elem["codes"]),
+        _reader.read_elem(elem["categories"]),
+        elem.attrs,
+    )
+
+
+def _categorical_from_parts(
+    codes: np.ndarray, categories: np.ndarray, attrs: Mapping[str, Any]
+) -> pd.Categorical:
+    # pandas’ stubs describe fewer array types than `from_codes` accepts
     return pd.Categorical.from_codes(
-        codes=_reader.read_elem(elem["codes"]),
-        categories=_reader.read_elem(elem["categories"]),
-        ordered=bool(_read_attr(elem.attrs, "ordered")),
+        codes=cast("Any", codes),
+        categories=cast("Any", categories),
+        ordered=bool(_read_attr(attrs, "ordered")),
     )
 
 
@@ -1472,10 +1505,15 @@ class _BaseMaskedArray(Protocol):
 def _read_nullable(
     elem: _GroupStorageType, *, _reader: Reader, array_type: _BaseMaskedArray
 ) -> pd.api.extensions.ExtensionArray:
-    return array_type(
-        _reader.read_elem(elem["values"]),
-        mask=_reader.read_elem(elem["mask"]),
+    return _nullable_from_parts(
+        _reader.read_elem(elem["values"]), _reader.read_elem(elem["mask"]), array_type
     )
+
+
+def _nullable_from_parts(
+    values: np.ndarray, mask: np.ndarray, array_type: _BaseMaskedArray
+) -> pd.api.extensions.ExtensionArray:
+    return array_type(values, mask=mask)
 
 
 _REGISTRY.register_read(h5py.Group, IOSpec("nullable-integer", "0.1.0"))(
@@ -1500,9 +1538,15 @@ def _read_nullable_string(
 ) -> pd.api.extensions.ExtensionArray:
     values = _reader.read_elem(elem["values"])
     mask = _reader.read_elem(elem["mask"])
+    return _nullable_string_from_parts(values, mask, elem.attrs)
+
+
+def _nullable_string_from_parts(
+    values: np.ndarray, mask: np.ndarray, attrs: Mapping[str, Any]
+) -> pd.api.extensions.ExtensionArray:
     dtype = pd.StringDtype(
         na_value=np.nan
-        if _read_attr(elem.attrs, "na-value", default="NA") == "NaN"
+        if _read_attr(attrs, "na-value", default="NA") == "NaN"
         else pd.NA
     )
 
@@ -1687,11 +1731,17 @@ del store_type, acc_type
 def read_accessor(
     elem: _ArrayStorageType, *, _reader: Reader
 ) -> acc.AdRef | acc.RefAcc | acc.AdAcc:
+    read = read_hdf5_string if isinstance(elem, h5py.Dataset) else read_zarr_string
+    return _accessor_from_json(read(elem, _reader=_reader), elem.attrs)
+
+
+def _accessor_from_json(
+    text: str, attrs: Mapping[str, Any]
+) -> acc.AdRef | acc.RefAcc | acc.AdAcc:
     from anndata.acc._entry_points import load_acc
 
-    read = read_hdf5_string if isinstance(elem, h5py.Dataset) else read_zarr_string
-    adacc = load_acc(str(_read_attr(elem.attrs, "accessor-project")))
-    return adacc.from_json(json.loads(read(elem, _reader=_reader)))
+    adacc = load_acc(str(_read_attr(attrs, "accessor-project")))
+    return adacc.from_json(json.loads(text))
 
 
 # @_REGISTRY.register_write(np.bytes_, IOSpec("bytes", "0.2.0"))
