@@ -11,7 +11,7 @@ from zarr.storage import MemoryStore
 
 from anndata import AnnData
 from anndata._core.xarray import Dataset2D
-from anndata.compat import DaskArray
+from anndata.compat import ZARR_3_2, DaskArray
 from anndata.experimental import read_elem_lazy, read_lazy
 from anndata.experimental.backed._io import ANNDATA_ELEMS
 from anndata.io import read_zarr, write_elem, write_zarr
@@ -295,3 +295,80 @@ def test_nullable_string_index_decoding(tmp_path: Path):
 
     assert obs_names == expected_obs
     assert var_names == expected_var
+
+
+@pytest.mark.parametrize(
+    ("chunks", "expected"), [(None, ((3, 5, 2), (2,))), ((4, -1), ((4, 4, 2), (2,)))]
+)
+@pytest.mark.parametrize(
+    "grid",
+    [
+        pytest.param(dict(chunks=[[3, 5, 2], [2]]), id="unsharded"),
+        pytest.param(dict(chunks=(1, 2), shards=[[3, 5, 2], [2]]), id="sharded"),
+    ],
+)
+@pytest.mark.skipif(not ZARR_3_2, reason="rectilinear chunk grids need zarr>=3.2")
+def test_read_elem_lazy_rectilinear(grid, chunks, expected):
+    # e.g. a virtual concatenation of arrays whose last chunks are partial
+    g = zarr.open_group(MemoryStore(), mode="w")
+    attrs = {"encoding-type": "array", "encoding-version": "0.2.0"}
+    data = np.arange(20.0).reshape(10, 2)
+    with zarr.config.set({"array.rectilinear_chunks": True}):
+        arr = g.create_array("x", shape=(10, 2), dtype="f8", attributes=attrs, **grid)
+        arr[:] = data
+        x = read_elem_lazy(g["x"], chunks=chunks)
+        assert x.chunks == expected
+        np.testing.assert_array_equal(x[2:7].compute(), data[2:7])
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        pytest.param((2, 3), id="regular"),
+        pytest.param(
+            [[3, 5, 2], [3]],
+            id="rectilinear",
+            marks=pytest.mark.skipif(not ZARR_3_2, reason="needs zarr>=3.2"),
+        ),
+    ],
+)
+def test_read_elem_lazy_zero_length(chunks):
+    attrs = {"encoding-type": "array", "encoding-version": "0.2.0"}
+    with zarr.config.set({"array.rectilinear_chunks": True}):
+        arr = zarr.open_group(MemoryStore(), mode="w").create_array(
+            "x", shape=(10, 3), chunks=chunks, dtype="f8", attributes=attrs
+        )
+        arr.resize((0, 3))
+        assert read_elem_lazy(arr).chunks == ((0,), (3,))
+
+
+# Consolidated metadata is not yet part of the zarr v3 spec
+@pytest.mark.filterwarnings("ignore:Consolidated metadata is:UserWarning")
+@pytest.mark.skipif(not ZARR_3_2, reason="rectilinear chunk grids need zarr>=3.2")
+def test_read_lazy_rectilinear():
+    adata = AnnData(
+        np.arange(20.0).reshape(10, 2),
+        obs=pd.DataFrame(
+            {"n": np.arange(10.0), "c": pd.Categorical(list("abcab") * 2)},
+            index=[str(i) for i in range(10)],
+        ),
+    )
+    g = zarr.open_group(MemoryStore(), mode="w")
+    write_elem(g, "/", adata)
+    with zarr.config.set({"array.rectilinear_chunks": True}):
+        # dense, numeric column and categorical codes go through different read paths
+        for parent_key, name in [("/", "X"), ("obs", "n"), ("obs/c", "codes")]:
+            parent = g[parent_key]
+            values, attrs = parent[name][:], dict(parent[name].attrs)
+            del parent[name]
+            parent.create_array(
+                name,
+                shape=values.shape,
+                dtype=values.dtype,
+                attributes=attrs,
+                chunks=[[3, 5, 2], *([s] for s in values.shape[1:])],
+            )[:] = values
+        zarr.consolidate_metadata(g.store)
+        lazy = read_lazy(g.store)
+        assert lazy.X.chunks == ((3, 5, 2), (2,))
+        assert_equal(lazy.to_memory(), adata)
