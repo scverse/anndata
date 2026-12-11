@@ -260,10 +260,10 @@ def read_basic(
     msg = f"Element '{elem.name}' was written without encoding metadata."
     warn(msg, OldFormatWarning)
 
-    if isinstance(elem, Mapping):
+    if isinstance(elem, h5py.Group):
         # Backwards compat sparse arrays
         if "h5sparse_format" in elem.attrs:
-            return sparse_dataset(elem).to_memory()  # ty: ignore[invalid-argument-type]
+            return sparse_dataset(elem).to_memory()
         return {k: _reader.read_elem(v) for k, v in dict(elem).items()}
     return read_dataset(elem)  # TODO: Handle legacy
 

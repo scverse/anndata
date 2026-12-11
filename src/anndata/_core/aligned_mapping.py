@@ -596,7 +596,7 @@ class AlignedMappingProperty[A: AlignedActual, V: AlignedView, K: (str, str | No
         fake.__annotations__ = {"return": self.cls._actual_class | self.cls._view_class}
         property.__init__(self, fake)
 
-    def __set_name__(self, owner: AnnData, name: str) -> None:  # ty: ignore[incompatible-method-override]
+    def __set_name__(self, owner: type, name: str) -> None:
         self.name = name
 
     @overload

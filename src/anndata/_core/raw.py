@@ -172,7 +172,7 @@ class Raw:
     ) -> Raw:
         """Like `__getitem__`, but also accepts `IndexManager` objects stored by views."""
         oidx, vidx = self._normalize_indices(index)
-        adata = self._adata._getitem(oidx) if parent is None else parent  # ty: ignore[invalid-argument-type]
+        adata = self._adata._getitem(oidx) if parent is None else parent
 
         # To preserve two dimensional shape
         if isinstance(vidx, int | np.integer):

@@ -47,7 +47,7 @@ type Index1D = (
     # 0D index
     int
     | str
-    | np.int64
+    | np.integer
     # normalized 1D idex
     | _Index1DNormBase
     # different containers for mask, obs/varnames, or numerical index,
