@@ -17,6 +17,7 @@ import h5py
 import numpy as np
 import pandas as pd
 import zarr
+from array_api_compat import array_namespace, is_array_api_obj, is_writeable_array  # ty:ignore[missing-module-member]
 from natsort import natsorted
 from pandas.api.types import infer_dtype
 from scverse_misc import Deprecation, deprecated
@@ -105,7 +106,15 @@ if TYPE_CHECKING:
         RefAcc,
     )
     from ..types import WriteCompatStr
-    from ..typing import AlignedArray, Index, Index1D, Storable, _Index, _Index1DNorm
+    from ..typing import (
+        AlignedArray,
+        Index,
+        Index1D,
+        Storable,
+        _Index,
+        _Index1DNorm,
+        _Index1DNormBase,
+    )
     from .aligned_df import IntoAlignedDf
     from .aligned_mapping import AxisArraysView, LayersView, PairwiseArraysView
     from .index import NumpyIdx1D, SubsetIdx
@@ -240,7 +249,6 @@ class AnnData:  # noqa: PLW1641
     _adata_ref: AnnData | None
     _oidx: _Index1DNorm[IndexManager] | None
     _vidx: _Index1DNorm[IndexManager] | None
-    _is_view: bool
 
     # data attributes, set by both `_init_as_view` and `_init_as_actual`
     _obs: pd.DataFrame | Dataset2D
@@ -320,7 +328,6 @@ class AnnData:  # noqa: PLW1641
         oidx: _Index1DNorm[IndexManager] | int | np.integer,
         vidx: _Index1DNorm[IndexManager] | int | np.integer,
     ) -> None:
-        self._is_view = True
         if isinstance(oidx, int | np.integer):
             if not (-adata_ref.n_obs <= oidx < adata_ref.n_obs):
                 msg = f"Observation index `{oidx}` is out of range."
@@ -390,7 +397,6 @@ class AnnData:  # noqa: PLW1641
         filemode: Literal["r", "r+"] | None = None,
     ) -> None:
         # view attributes
-        self._is_view = False
         self._adata_ref = None
         self._oidx = None
         self._vidx = None
@@ -1037,7 +1043,7 @@ class AnnData:  # noqa: PLW1641
     @property
     def is_view(self) -> bool:
         """`True` if object is view of another AnnData object, `False` otherwise."""
-        return self._is_view
+        return self.parent is not None
 
     @property
     def filename(self) -> Path | None:
@@ -1083,6 +1089,31 @@ class AnnData:  # noqa: PLW1641
             # As the data is stored on disk, we can safely set remove it.
             # Setting `X` to `None` now would raise an error because `self.isbacked`.
             self.layers.pop(None, None)
+
+    @property
+    def parent(self) -> AnnData | None:
+        """The parent AnnData object if object is a view, `None` otherwise."""
+        return self._adata_ref
+
+    @property
+    def parent_indices(self) -> tuple[_Index1DNormBase, _Index1DNormBase] | None:
+        """If object is a view, its indices relative to its parent. `None` otherwise."""
+        if self.parent is None:
+            return None
+
+        def get_idx(idx):
+            if isinstance(idx, IndexManager):
+                idx = idx.get_default()
+            if (flags := getattr(idx, "flags", None)) is not None and hasattr(
+                flags, "writeable"
+            ):
+                flags.writeable = False
+            elif is_array_api_obj(idx) and is_writeable_array(idx):
+                xp = array_namespace(idx)
+                idx = xp.asarray(idx, copy=True)
+            return idx
+
+        return tuple(get_idx(i) for i in (self._oidx, self._vidx))
 
     def _set_backed(self, attr, value):
         from .._io.utils import write_attribute
