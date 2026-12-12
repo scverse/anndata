@@ -1863,7 +1863,7 @@ class AnnData:  # noqa: PLW1641
             compat=compat,
         )
         # Only reset the filename if the AnnData object now points to a complete new copy
-        if self.isbacked and not self.is_view:
+        if self.isbacked and not self.is_view and use is None:
             self.file.filename = filename
 
     write = write_h5ad  # a shortcut and backwards compat
