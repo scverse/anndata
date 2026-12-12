@@ -340,3 +340,27 @@ def test_write_list_invalid_writes_nothing(
     with pytest.raises(ValueError, match=r"only data frame columns"):
         _write(adata, diskfmt_store, diskfmt, use=[A.X, A.obsm["o"][:, 0]])
     assert_equal(_read(diskfmt_store, diskfmt), expected)
+
+
+def test_backed_partial_write_preserves_filename(
+    adata: ad.AnnData, tmp_path: Path
+) -> None:
+    src, dst = tmp_path / "src.h5ad", tmp_path / "dst.h5ad"
+    adata.write_h5ad(src)
+    expected = adata.copy()
+    expected.X = np.zeros(adata.shape)
+    expected.obs["a"] = -1
+    expected.write_h5ad(dst)
+
+    backed = ad.read_h5ad(src, backed="r")
+    try:
+        backed.write_h5ad(dst, use=A.obs["a"])
+        assert backed.filename == src
+        backed.file.close()
+        assert backed.X is not None
+        np.testing.assert_array_equal(backed.X[:], adata.X)
+    finally:
+        backed.file.close()
+
+    expected.obs = adata.obs.copy()
+    assert_equal(ad.read_h5ad(dst), expected)
