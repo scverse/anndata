@@ -85,7 +85,7 @@ class CompressedVectors[DenseT: DenseType](NamedTuple):
         indices: DenseT,
         indptr: DenseType | Sequence[int],
     ) -> CompressedVectors[DenseT]:
-        return cls(data, indices, get_np_module().array(indptr))
+        return cls(data, indices, get_np_module().asarray(indptr))
 
 
 def _read_dense(
@@ -303,17 +303,13 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
 
     @_get.register
     def _get_intXslice(self, major_index: int, minor_index: slice) -> SparseMatrixType:
-        return self._construct(
-            self.get_compressed_vector(major_index),
-            shape=self._gen_maj_min_tuple(1, self.minor_axis_size),
-        )[self._gen_maj_min_tuple(slice(None), minor_index)]
+        return self._minor_subset(self.get_compressed_vector(major_index), minor_index)
 
     @_get.register
     def _get_sliceXslice(
         self, major_index: slice, minor_index: slice
     ) -> SparseMatrixType:
         major_index = _fix_slice_bounds(major_index, self.shape[self.major_axis])
-        minor_index = _fix_slice_bounds(minor_index, self.shape[self.minor_axis])
 
         major_index_size = slice_len(major_index, self.shape[self.major_axis])
         if major_index_size == 1:
@@ -328,10 +324,7 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         compressed_vectors = self._get_contiguous_compressed_slice(
             slice(major_index.start, major_index.stop)
         )
-        return self._construct(
-            compressed_vectors,
-            shape=self._gen_maj_min_tuple(major_index_size, self.minor_axis_size),
-        )[self._gen_maj_min_tuple(slice(None), minor_index)]
+        return self._minor_subset(compressed_vectors, minor_index)
 
     @_get.register
     def _get_arrayXslice(
@@ -345,10 +338,18 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
             )
         if isinstance(major_index, np.ndarray) and major_index.dtype == bool:
             major_index = np.flatnonzero(major_index)
-        out_shape = self._gen_maj_min_tuple(len(major_index), self.minor_axis_size)
-        return self._construct(
-            self.get_compressed_vectors(major_index), shape=out_shape
-        )[self._gen_maj_min_tuple(slice(None), minor_index)]
+        return self._minor_subset(self.get_compressed_vectors(major_index), minor_index)
+
+    def _minor_subset(
+        self, vectors: CompressedVectors, minor_index: slice
+    ) -> SparseMatrixType:
+        size = self.minor_axis_size
+        shape = self._gen_maj_min_tuple(len(vectors.indptr) - 1, size)
+        mtx = self._construct(vectors, shape=shape)
+        # Indexing even a full minor axis copies the freshly read sparse buffers.
+        if minor_index.indices(size) == (0, size, 1):
+            return mtx
+        return mtx[self._gen_maj_min_tuple(slice(None), minor_index)]
 
     def subset_by_major_axis_mask(
         self: BackedSparseMatrix, mask: np.ndarray
