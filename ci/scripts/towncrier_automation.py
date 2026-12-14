@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # /// script
-# dependencies = [ "towncrier", "packaging" ]
+# dependencies = [ "towncrier", "packaging", "vcs-versioning", "prek" ]
 # ///
+"""Script to automate towncrier release note PRs."""
+
 from __future__ import annotations
 
 import argparse
-import re
 import subprocess
-from functools import cache
 from typing import TYPE_CHECKING
 
 from packaging.version import Version
@@ -16,52 +16,53 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-class BumpVersion(Version):
-    def __init__(self, version: str) -> None:
-        super().__init__(version)
-
-        if len(self.release) != 3:
-            msg = f"{version} must contain major, minor, and patch version."
-            raise argparse.ArgumentTypeError(msg)
-
-        base_branch = get_base_branch()
-        patch_branch_pattern = re.compile(r"\d+\.\d+\.x")
-        if self.micro != 0 and not patch_branch_pattern.fullmatch(base_branch):
-            msg = (
-                f"{version} is a patch release, but "
-                f"you are trying to release from a non-patch release branch: {base_branch}."
-            )
-            raise argparse.ArgumentTypeError(msg)
-
-        if self.micro == 0 and base_branch != "main":
-            msg = (
-                f"{version} is a minor or major release, "
-                f"but you are trying to release not from main: {base_branch}."
-            )
-            raise argparse.ArgumentTypeError(msg)
-
-
 class Args(argparse.Namespace):
-    version: BumpVersion
+    """Command line arguments."""
+
+    version: str | None
     dry_run: bool
 
 
+def infer_version() -> str:
+    """Infer the next release version: next minor on `main`, next patch on `X.Y.x` branches.
+
+    Unlike the version hatch-vcs gives builds (e.g. `0.15.0.dev46+g…`), this is stable (e.g. `0.15.0`).
+    """
+    # not at the top: pytest’s `--doctest-modules` imports this module in the test env, which lacks it
+    from vcs_versioning import PyProjectData, infer_version_string
+
+    version = infer_version_string(
+        "anndata",
+        PyProjectData.from_file(),
+        dict(
+            version_scheme="semver-pep440-release-branch",
+            local_scheme="no-local-version",
+        ),
+    )
+    # this is what `python -m vcs_versioning --strip-dev` does
+    return version.partition(".dev")[0]
+
+
 def parse_args(argv: Sequence[str] | None = None) -> Args:
+    """Construct a CLI argument parser."""
     parser = argparse.ArgumentParser(
         prog="towncrier-automation",
         description=(
             "This script runs towncrier for a given version, "
             "creates a branch off of the current one, "
             "and then creates a PR into the original branch with the changes. "
-            "The PR will be backported to main if the current branch is not main."
+            "The PR will be backported to main if the current branch is not main. "
+            "Run by the `Release` GitHub workflow."
         ),
     )
     parser.add_argument(
         "version",
-        type=BumpVersion,
+        type=str,
+        nargs="?",
         help=(
             "The new version for the release must have at least three parts, like `major.minor.patch` and no `major.minor`. "
-            "It can have a suffix like `major.minor.patch.dev0` or `major.minor.0rc1`."
+            "It can have a suffix like `major.minor.patch.dev0` or `major.minor.0rc1`. "
+            "Defaults to the next minor version on `main` and the next patch version on release branches."
         ),
     )
     parser.add_argument(
@@ -70,30 +71,43 @@ def parse_args(argv: Sequence[str] | None = None) -> Args:
         action="store_true",
     )
     args = parser.parse_args(argv, Args())
+    if not args.version:  # also for an empty string from the workflow
+        args.version = infer_version()
+    # validate the version
+    if len(Version(args.version).release) != 3:
+        msg = f"Version argument {args.version} must contain major, minor, and patch version."
+        raise ValueError(msg)
     return args
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    """Run main entry point."""
     args = parse_args(argv)
 
     # Run towncrier
     subprocess.run(
         ["towncrier", "build", f"--version={args.version}", "--yes"], check=True
     )
+    # Apply the hooks’ fixes like autofix.ci would. No `check`: prek fails when it changes files
+    subprocess.run(
+        ["prek", "run", f"--files=docs/release-notes/{args.version}.md"], check=False
+    )
 
     # Check if we are on the main branch to know if we need to backport
-    base_branch = get_base_branch()
-    pr_description = "" if base_branch == "main" else "@meeseeksdev backport to main"
+    base_branch = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    pr_description = "- [x] Release notes not necessary because: compiles release notes"
     branch_name = f"release_notes_{args.version}"
 
     # Create a new branch + commit
     subprocess.run(["git", "switch", "-c", branch_name], check=True)
     subprocess.run(["git", "add", "docs/release-notes"], check=True)
     pr_title = f"docs: generate {args.version} release notes"
-    if subprocess.run(["git", "commit", "-m", pr_title], check=False).returncode:
-        # pre-commit hooks (e.g. panache) may have reformatted the notes: retry once
-        subprocess.run(["git", "add", "docs/release-notes"], check=True)
-        subprocess.run(["git", "commit", "-m", pr_title], check=True)
+    subprocess.run(["git", "commit", "-m", pr_title], check=True)
 
     # push
     if not args.dry_run:
@@ -113,7 +127,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             f"--title={pr_title}",
             f"--body={pr_description}",
             "--label=skip-gpu-ci",
-            *(["--label=no milestone"] if base_branch == "main" else []),
+            # see .github/workflows/backport.yml
+            *(["--label=backport main"] if base_branch != "main" else []),
             *(["--dry-run"] if args.dry_run else []),
         ],
         check=True,
@@ -126,16 +141,6 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
     else:
         print("Dry run, not merging")
-
-
-@cache
-def get_base_branch() -> str:
-    return subprocess.run(
-        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
 
 
 if __name__ == "__main__":
