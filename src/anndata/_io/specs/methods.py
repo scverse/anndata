@@ -58,6 +58,7 @@ from ..._settings import settings
 from ...acc import AdAcc, AdRef, RefAcc
 from ...compat import PANDAS_3, PANDAS_STRING_ARRAY_TYPES
 from ...utils import iter_outer, warn
+from .lazy_methods import zarr_chunk_sizes
 from .registry import _REGISTRY, IOSpec, read_elem, read_elem_partial
 
 if TYPE_CHECKING:
@@ -605,10 +606,15 @@ def _iter_chunks_for_copy(
         return dest.iter_chunks()
     else:
         shape = elem.shape
+        chunks = (
+            tuple(map(max, zarr_chunk_sizes(elem, uses_sharding=False)))
+            if isinstance(elem, zarr.Array)
+            else elem.chunks
+        )
         # Number of rows that works out to
         n_rows = max(
             ad.settings.min_rows_for_chunked_h5_copy,
-            elem.chunks[0] if elem.chunks is not None else 1,
+            chunks[0] if chunks is not None else 1,
         )
         return (slice(i, min(i + n_rows, shape[0])) for i in range(0, shape[0], n_rows))
 

@@ -31,6 +31,7 @@ from .._core.merge import (
 )
 from .._core.sparse_dataset import BaseCompressedSparseDataset, sparse_dataset
 from .._io.specs import read_elem, write_elem
+from .._io.specs.lazy_methods import zarr_as_dask, zarr_chunk_sizes
 from .._io.utils import IndexedLayout, mapping_items, read_df_index
 from .._write_compat import WriteCompat, WriteFeatures
 from . import read_dispatched, read_elem_lazy
@@ -234,7 +235,9 @@ def write_concat_dense(  # noqa: PLR0917
     import dask.array as da
 
     darrays = (
-        da.from_array(a, chunks="auto" if a.chunks is None else a.chunks)
+        zarr_as_dask(a, chunks=zarr_chunk_sizes(a, uses_sharding=False))
+        if isinstance(a, zarr.Array)
+        else da.from_array(a, chunks="auto" if a.chunks is None else a.chunks)
         for a in arrays
     )
 
