@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 from os import fspath
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -34,7 +33,7 @@ def write_csvs(
     *,
     skip_data: bool = True,
     sep: str = ",",
-):
+) -> None:
     """See :meth:`~anndata.AnnData.write_csvs`."""
     dirname = Path(dirname)
     if dirname.suffix == ".csv":
@@ -141,30 +140,3 @@ def write_loom(
     if filename.exists():
         filename.unlink()
     create(fspath(filename), layers, row_attrs=row_attrs, col_attrs=col_attrs)
-
-
-def _get_chunk_indices(za):
-    # TODO: does zarr provide code for this?
-    """\
-    Return all the indices (coordinates) for the chunks in a zarr array,
-    even empty ones.
-    """
-    return [
-        (i, j)
-        for i in range(math.ceil(float(za.shape[0]) / za.chunks[0]))
-        for j in range(math.ceil(float(za.shape[1]) / za.chunks[1]))
-    ]
-
-
-def _write_in_zarr_chunks(za, key, value):
-    if key != "X":
-        za[:] = value  # don’t chunk metadata
-    else:
-        for ci in _get_chunk_indices(za):
-            s0, e0 = za.chunks[0] * ci[0], za.chunks[0] * (ci[0] + 1)
-            s1, e1 = za.chunks[1] * ci[1], za.chunks[1] * (ci[1] + 1)
-            print(ci, s0, e1, s1, e1)
-            if isinstance(value, CSMatrix | CSArray):
-                za[s0:e0, s1:e1] = value[s0:e0, s1:e1].todense()
-            else:
-                za[s0:e0, s1:e1] = value[s0:e0, s1:e1]
