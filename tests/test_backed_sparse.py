@@ -185,6 +185,23 @@ def test_backed_indexing_with_list_uses_out_of_core(
     assert spy.call_count == 0
 
 
+def test_backed_indexing_with_repeated_list_index(
+    mocker: MockerFixture,
+    ondisk_equivalent_adata: tuple[AnnData, AnnData, AnnData, AnnData],
+):
+    """Repeated entries in a list indexer keep order and stay out-of-core (gh-2736)."""
+    _, csr_disk, csc_disk, _ = ondisk_equivalent_adata
+    spy = mocker.spy(BaseCompressedSparseDataset, "to_memory")
+
+    rows = [2, 0, 2]
+    assert_equal(csr_disk.X[rows], csr_disk.X[np.asarray(rows)])
+    assert spy.call_count == 0
+
+    cols = [2, 0, 2]
+    assert_equal(csc_disk.X[:, cols], csc_disk.X[:, np.asarray(cols)])
+    assert spy.call_count == 0
+
+
 def test_backed_ellipsis_indexing(
     ondisk_equivalent_adata: tuple[AnnData, AnnData, AnnData, AnnData],
     ellipsis_index: Index,
