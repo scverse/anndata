@@ -21,6 +21,7 @@ from anndata._core.raw import Raw
 from anndata._core.sparse_dataset import sparse_dataset
 from anndata._settings import settings
 from anndata.acc import A
+from anndata.compat import XDataset, xarray
 from anndata.tests.helpers import (
     GEN_ADATA_NO_XARRAY_ARGS,
     assert_equal,
@@ -670,6 +671,27 @@ def test_set_obs() -> None:
 
     with pytest.raises(ValueError, match="`shape` is inconsistent with `obs`"):
         adata.obs = pd.DataFrame(dict(a=[3, 4, 5]))
+
+
+@pytest.mark.parametrize("attr", ["obs", "var"])
+@pytest.mark.parametrize(
+    "convert",
+    [
+        pytest.param(lambda df: df, id="pandas"),
+        pytest.param(
+            lambda df: XDataset.from_dataframe(df),  # noqa: PLW0108
+            marks=pytest.mark.skipif(not xarray, reason="xarray missing"),
+            id="xarray",
+        ),
+    ],
+)
+def test_set_dim_df_no_columns(
+    attr: Literal["obs", "var"], convert: Callable[[pd.DataFrame], object]
+) -> None:
+    """Assigning a frame without columns works and doesn’t warn (#2802)."""
+    adata = AnnData(np.ones((2, 3)))
+    setattr(adata, attr, convert(pd.DataFrame(index=getattr(adata, f"{attr}_names"))))
+    assert getattr(adata, attr).columns.empty
 
 
 def test_multicol():
