@@ -341,7 +341,8 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
             return self._construct(
                 (0, self.minor_axis_size)
                 if self.format == "csr"
-                else (self.minor_axis_size, 0)
+                else (self.minor_axis_size, 0),
+                dtype=self.data.dtype,
             )
         if isinstance(major_index, np.ndarray) and major_index.dtype == bool:
             major_index = np.flatnonzero(major_index)
@@ -365,9 +366,9 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
             else:
                 return self.get_compressed_vectors_for_slices(slices)
         return CompressedVectors.from_buffers(
-            self.np_module.array([]),
-            self.np_module.array([]),
-            self.np_module.array([0]),
+            self.np_module.array([], dtype=self.data.dtype),
+            self.np_module.array([], dtype=self.indices.dtype),
+            self.np_module.array([0], dtype=self.indptr.dtype),
         )
 
 
@@ -495,8 +496,14 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
         row: Index1D
         col: Index1D
         row, col = unpack_index(index)
-        if isinstance(row, Iterable) and isinstance(col, Iterable):
-            row, col = np.ix_(np.asarray(row), np.asarray(col))
+        # Make lists etc. arrays, so is_sparse_indexing_overridden can pick the out-of-core path
+        match isinstance(row, Iterable), isinstance(col, Iterable):
+            case True, True:
+                row, col = np.ix_(np.asarray(row), np.asarray(col))
+            case True, False:
+                row = np.asarray(row)
+            case False, True:
+                col = np.asarray(col)
         return row, col
 
     # TODO: split to other classes?
