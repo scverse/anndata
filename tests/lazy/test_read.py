@@ -11,7 +11,7 @@ from zarr.storage import MemoryStore
 
 from anndata import AnnData
 from anndata._core.xarray import Dataset2D
-from anndata.compat import DaskArray
+from anndata.compat import DaskArray, XDataset
 from anndata.experimental import read_elem_lazy, read_lazy
 from anndata.experimental.backed._io import ANNDATA_ELEMS
 from anndata.io import read_zarr, write_elem, write_zarr
@@ -26,6 +26,7 @@ from anndata.tests.helpers import (
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+    from typing import Literal
 
     from anndata._types import AnnDataElem
 
@@ -215,19 +216,28 @@ def test_unconsolidated(mtx_format):
     store.assert_access_count("obs/zarr.json", 1)
 
 
-@pytest.mark.zarr_io
-def test_empty_df_warns() -> None:
-    adata = AnnData(X=np.ones((10, 10)))
-    adata.write_zarr(store := MemoryStore())
-    root = zarr.open(store)
-    assert isinstance(root, zarr.Group)
-    obs = read_elem_lazy(root["obs"])
-    assert isinstance(obs, Dataset2D)
-    with pytest.warns(
-        UserWarning,
-        match=r"Renaming or reordering columns on `Dataset2D` has no effect",
-    ):
-        adata.obs = obs
+@pytest.mark.parametrize("attr", ["obs", "var"])
+@pytest.mark.parametrize(
+    "kind", ["pandas", "xarray", pytest.param("lazy", marks=pytest.mark.zarr_io)]
+)
+def test_set_dim_df_no_columns(
+    attr: Literal["obs", "var"], kind: Literal["pandas", "xarray", "lazy"]
+) -> None:
+    """Assigning a frame without columns works and doesn’t warn (#2802)."""
+    adata = AnnData(np.ones((2, 3)))
+    match kind:
+        case "pandas":
+            df = pd.DataFrame(index=getattr(adata, f"{attr}_names"))
+        case "xarray":
+            df = XDataset.from_dataframe(
+                pd.DataFrame(index=getattr(adata, f"{attr}_names"))
+            )
+        case "lazy":
+            adata.write_zarr(store := MemoryStore())
+            df = read_elem_lazy(zarr.open_group(store)[attr])
+            assert isinstance(df, Dataset2D)
+    setattr(adata, attr, df)
+    assert getattr(adata, attr).columns.empty
 
 
 def test_h5_file_obj(tmp_path: Path):
