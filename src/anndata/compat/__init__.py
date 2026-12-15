@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from codecs import decode
-from collections.abc import Mapping
 from contextlib import nullcontext
 from enum import Enum, auto
 from functools import partial, singledispatch
@@ -22,12 +21,15 @@ from anndata.types import SupportsArrayApi, SupportsArrayApiBase
 from .._warnings import warn
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from contextlib import AbstractContextManager
-    from typing import Any, Self, TypeAlias, TypeGuard, TypeIs
+    from typing import Any, LiteralString, Self, TypeAlias, TypeGuard, TypeIs
 
     import zarr
+    from numpy.typing import NDArray
 
     from .._core.anndata import AnnData
+    from ..typing import AlignedArray, InMemoryArray
 
     type SparseArray[ST: np.number | np.bool] = (
         sps.bsr_array[ST]
@@ -88,7 +90,7 @@ class IndexManager:
             # (1, 0) is the default python interpreter key from __dlpack_device__ i.e., where numpy arrays live.
             # As of 2023 dlpack, it must be possible for a library to export to this, see: https://data-apis.org/array-api/latest/API_specification/generated/array_api.array.__dlpack__.html#array_api.array.__dlpack__
             # However, https://github.com/numpy/numpy/issues/20742 means we can't roundtrip jax arrays using dlpack so better to just let numpy do its thing in asarray.
-            self.add_array(np.asarray(self.get_default()))
+            self.add_array(np.asarray(self.get_default()))  # ty: ignore[invalid-argument-type]
         res = np.from_dlpack(self._manager[(1, 0)])
         return res.copy() if copy else res
 
@@ -119,13 +121,13 @@ class IndexManager:
             if existing_xp is xp:
                 return existing
             try:
-                return xp.from_dlpack(existing)
+                return xp.from_dlpack(existing)  # ty: ignore[invalid-explicit-return]  # https://github.com/data-apis/array-api-compat/issues/485
             except BufferError:
                 # Some old Array API implementations don’t support DLPack 1.0 (e.g. DLPACK_FLAG_BITMASK_READ_ONLY)
                 # E.g. https://github.com/jax-ml/jax/issues/40789
                 # See “Notes” at the end of https://data-apis.org/array-api/latest/API_specification/generated/array_api.array.__dlpack__.html
-                return xp.asarray(existing)
-        self.add_array(xp.from_dlpack(src_arr, copy=True))
+                return xp.asarray(existing)  # ty: ignore[invalid-argument-type, invalid-explicit-return]  # https://github.com/data-apis/array-api-compat/issues/485
+        self.add_array(xp.from_dlpack(src_arr, copy=True))  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         return self._manager[device]
 
 
@@ -176,7 +178,9 @@ else:
             return "mock zappy.base.ZappyArray"
 
 
-if TYPE_CHECKING or find_spec("dask"):
+if TYPE_CHECKING:
+    from dask.array.core import Array as DaskArray
+elif find_spec("dask"):
     from dask.array import Array as DaskArray
 else:
     DaskArray = type("Array", (), dict(__module__="dask.array"))
@@ -359,7 +363,7 @@ def _read_attr[V, T](
 
 def _dtype_fields(
     dtype: np.dtype,
-) -> Mapping[str, tuple[np.dtype, int] | tuple[np.dtype, int, Any]]:
+) -> Mapping[LiteralString, tuple[np.dtype, int] | tuple[np.dtype, int, Any]]:
     """The fields of a structured `dtype`."""
     if (fields := dtype.fields) is None:
         msg = f"Expected a structured dtype, got {dtype}"
@@ -367,7 +371,7 @@ def _dtype_fields(
     return fields
 
 
-def _from_fixed_length_strings(value):
+def _from_fixed_length_strings(value: NDArray[np.void]) -> NDArray[np.void]:
     """\
     Convert from fixed length strings to unicode.
 
@@ -375,7 +379,7 @@ def _from_fixed_length_strings(value):
     """
     new_dtype = []
     for dt in value.dtype.descr:
-        dt_list = list(dt)
+        dt_list: list[str | tuple[int, ...]] = list(dt)
         dt_type = dt[1]
         # could probably match better
         is_annotated = isinstance(dt_type, tuple)
@@ -471,6 +475,8 @@ def _clean_uns(adata: AnnData) -> None:
     Compat function for when categorical keys were stored in uns.
     This used to be buggy because when storing categorical columns in obs and var with
     the same column name, only one `<colname>_categories` is retained.
+
+    Still needed for scanpy<1.13.1’s pre-0.7 `pbmc3k_processed` dataset.
     """
     k_to_delete = set()
     for cats_name, cats in adata.uns.items():
@@ -487,13 +493,13 @@ def _clean_uns(adata: AnnData) -> None:
             # hack to maybe find the axis the categories were for
             if not np.all(codes < len(cats)):
                 continue
-            ann[name] = pd.Categorical.from_codes(codes, cats)
+            ann[name] = pd.Categorical.from_codes(codes, cats)  # ty: ignore[no-matching-overload]  # `cats` comes from `uns`, so it’s untyped
             k_to_delete.add(cats_name)
     for cats_name in k_to_delete:
         del adata.uns[cats_name]
 
 
-def _move_adj_mtx(d) -> None:
+def _move_adj_mtx(d: dict[str, Any]) -> None:  # any: old compat API
     """Read-time fix for moving adjacency matrices from uns to obsp."""
     n = d.get("uns", {}).get("neighbors", {})
     obsp = d.setdefault("obsp", {})
@@ -512,16 +518,6 @@ def _move_adj_mtx(d) -> None:
             obsp[k] = n.pop(k)
 
 
-def _find_sparse_matrices(d: Mapping, n: int, keys: tuple, paths: list):
-    """Find paths to sparse matrices with shape (n, n)."""
-    for k, v in d.items():
-        if isinstance(v, Mapping):
-            _find_sparse_matrices(v, n, (*keys, k), paths)
-        elif isinstance(v, CSMatrix | CSArray) and v.shape == (n, n):
-            paths.append((*keys, k))
-    return paths
-
-
 def _transpose_by_block(dask_array: DaskArray) -> DaskArray:
     import dask.array as da
 
@@ -537,16 +533,20 @@ def _transpose_by_block(dask_array: DaskArray) -> DaskArray:
     return da.block(block_layout.T.tolist())
 
 
-def _safe_transpose(x):
+def _safe_transpose(x: AlignedArray) -> InMemoryArray | XDataArray:
     """Safely transpose x
 
     This is a workaround for: https://github.com/scipy/scipy/issues/19161
     """
+    from ..typing import _is_in_memory
 
-    if isinstance(x, DaskArray) and sps.issparse(x._meta):
+    sparse_types = sps.spmatrix | sps.sparray | CupySparseMatrix
+    if isinstance(x, DaskArray) and isinstance(x._meta, sparse_types):
         return _transpose_by_block(x)
-    else:
+    if _is_in_memory(x) or isinstance(x, XDataArray):
         return x.T
+    msg = f"Cannot transpose {type(x).__name__}, load it into memory first."
+    raise TypeError(msg)
 
 
 def has_xp_base(x: object) -> TypeGuard[SupportsArrayApiBase]:
@@ -555,6 +555,14 @@ def has_xp_base(x: object) -> TypeGuard[SupportsArrayApiBase]:
 
 def has_xp(x: object) -> TypeGuard[SupportsArrayApi]:
     return isinstance(x, SupportsArrayApi)
+
+
+def known_dim(n: int | None) -> int:
+    """Narrow an array API dimension size, which is `None` if unknown (e.g. for lazy arrays)."""
+    if n is None:
+        msg = "Array has a dimension of unknown size, compute it first."
+        raise ValueError(msg)
+    return n
 
 
 def is_scipy_sparse(obj: object) -> TypeIs[SparseArray[Any] | SparseMatrix[Any]]:

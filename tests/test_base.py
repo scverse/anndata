@@ -28,6 +28,7 @@ from anndata.tests.helpers import (
     get_multiindex_columns_df,
     jnp,
 )
+from anndata.types import AnnDataLike, AnnDataLikeMetadataOnly
 from anndata.utils import asarray
 
 if TYPE_CHECKING:
@@ -166,15 +167,27 @@ def test_creation_error(src, src_arg, dim_msg, dim, dim_arg, msg: str | None):
         AnnData(**{src: src_arg, dim: dim_arg(dim)})
 
 
-def test_invalid_X():
-    with pytest.raises(
-        ValueError,
-        match=r"X needs to be of one of <class 'numpy.ndarray'>.*not <class 'str'>\.",
-    ):
-        AnnData("string is not a valid X")
+@pytest.mark.parametrize(
+    ("mk_x", "msg"),
+    [
+        pytest.param(
+            lambda: "string is not a valid X",
+            r"X needs to be of one of <class 'numpy.ndarray'>.*not <class 'str'>\.",
+            id="str",
+        ),
+        pytest.param(
+            lambda: pytest.importorskip("xarray").Dataset(),
+            r"X needs to be an array, not a dataset",
+            id="xr_dataset",
+        ),
+    ],
+)
+def test_invalid_X(mk_x: Callable[[], object], msg: str) -> None:
+    with pytest.raises(ValueError, match=msg):
+        AnnData(mk_x())
 
 
-def test_create_with_dfs():
+def test_create_with_dfs() -> None:
     X = np.ones((6, 3))
     obs = pd.DataFrame(dict(cat_anno=pd.Categorical(["a", "a", "a", "a", "b", "a"])))
     obs_copy = obs.copy()
@@ -227,20 +240,20 @@ def test_create_from_df_with_obs_and_var():
         AnnData(df, var=var.reset_index())
 
 
-def test_matching_int_index():
+def test_matching_int_index() -> None:
     adata = AnnData(
         pd.DataFrame(dict(a=[0.0, 0.5]), index=[0, 1]), obs=pd.DataFrame(index=[0, 1])
     )
     pd.testing.assert_index_equal(adata.obs_names, pd.Index(["0", "1"]))
 
 
-def test_from_df_and_dict():
+def test_from_df_and_dict() -> None:
     df = pd.DataFrame(dict(a=[0.1, 0.2, 0.3], b=[1.1, 1.2, 1.3]))
     adata = AnnData(df, dict(species=pd.Categorical(["a", "b", "a"])))
     assert adata.obs["species"].tolist() == ["a", "b", "a"]
 
 
-def test_df_warnings():
+def test_df_warnings() -> None:
     df = pd.DataFrame(dict(A=[1, 2, 3], B=[1.0, 2.0, 3.0]), index=["a", "b", "c"])
     with pytest.warns(UserWarning, match=r"X.*dtype float64"):
         adata = AnnData(df)
@@ -307,7 +320,7 @@ def test_convert_matrix(attr, when):
     assert not isinstance(arr, np.matrix), f"{arr} is still a matrix"
 
 
-def test_attr_deletion():
+def test_attr_deletion() -> None:
     full = gen_adata((30, 30))
     # Empty has just X, obs_names, var_names
     empty = AnnData(None, obs=full.obs[[]], var=full.var[[]])
@@ -317,7 +330,7 @@ def test_attr_deletion():
     assert_equal(full, empty, exact=True)
 
 
-def test_names():
+def test_names() -> None:
     adata = AnnData(
         np.array([[1, 2, 3], [4, 5, 6]]),
         dict(obs_names=["A", "B"]),
@@ -408,7 +421,7 @@ def test_setting_dim_index(dim, obs_xdataset, var_xdataset):
     getattr(curr, mapping_attr)["df2"] = fake_m
 
 
-def test_indices_dtypes():
+def test_indices_dtypes() -> None:
     adata = AnnData(
         np.array([[1, 2, 3], [4, 5, 6]]),
         dict(obs_names=["A", "B"]),
@@ -500,7 +513,7 @@ def test_boolean_slicing():
     assert adata[:, vars_selector][0:2, :].X.tolist() == [[1, 2], [4, 5]]
 
 
-def test_oob_boolean_slicing():
+def test_oob_boolean_slicing() -> None:
     len1, len2 = np.random.choice(100, 2, replace=False)
     with pytest.raises(IndexError) as e:
         AnnData(np.empty((len1, 100)))[np.random.randint(0, 2, len2, dtype=bool), :]
@@ -575,11 +588,11 @@ def test_slicing_pd(cls: Callable[[pd.Series], Index1D]):
     )
     df = pd.DataFrame(dict(a=["1", "2", "2"]))
     df1 = pd.DataFrame(dict(b=["1", "2"]))
-    assert adata[cls(df["a"]) == "2"].X.tolist() == [[3, 4], [5, 6]]  # type: ignore[union-attr]
-    assert adata[:, cls(df1["b"]) == "2"].X.tolist() == [[2], [4], [6]]  # type: ignore[union-attr]
+    assert adata[cls(df["a"]) == "2"].X.tolist() == [[3, 4], [5, 6]]  # ty: ignore[missing-union-attribute]  # `X` can be any `AlignedArray`
+    assert adata[:, cls(df1["b"]) == "2"].X.tolist() == [[2], [4], [6]]  # ty: ignore[missing-union-attribute]  # see above
 
 
-def test_strings_to_categoricals():
+def test_strings_to_categoricals() -> None:
     adata = AnnData(
         np.array([[1, 2], [3, 4], [5, 6], [7, 8]]), dict(k=["a", "a", "b", "b"])
     )
@@ -587,24 +600,24 @@ def test_strings_to_categoricals():
     assert adata.obs["k"].cat.categories.tolist() == ["a", "b"]
 
 
-def test_slicing_remove_unused_categories():
+def test_slicing_remove_unused_categories() -> None:
     adata = AnnData(
         np.array([[1, 2], [3, 4], [5, 6], [7, 8]]), dict(k=["a", "a", "b", "b"])
     )
-    adata._sanitize()
+    adata.strings_to_categoricals()
     assert adata[2:4].obs["k"].cat.categories.tolist() == ["b"]
 
 
-def test_slicing_dont_remove_unused_categories():
+def test_slicing_dont_remove_unused_categories() -> None:
     with settings.override(remove_unused_categories=False):
         adata = AnnData(
             np.array([[1, 2], [3, 4], [5, 6], [7, 8]]), dict(k=["a", "a", "b", "b"])
         )
-        adata._sanitize()
+        adata.strings_to_categoricals()
         assert adata[2:4].obs["k"].cat.categories.tolist() == ["a", "b"]
 
 
-def test_no_uniqueness_check_gives_repeat_indices():
+def test_no_uniqueness_check_gives_repeat_indices() -> None:
     with settings.override(check_uniqueness=False):
         obs_names = ["0", "0", "1", "1"]
         with warnings.catch_warnings():
@@ -616,7 +629,7 @@ def test_no_uniqueness_check_gives_repeat_indices():
     assert adata.obs_names.tolist() == obs_names
 
 
-def test_get_subset_annotation():
+def test_get_subset_annotation() -> None:
     adata = AnnData(
         np.array([[1, 2, 3], [4, 5, 6]]),
         dict(S=["A", "B"]),
@@ -627,7 +640,7 @@ def test_get_subset_annotation():
     assert adata[0, 0].var["F"].tolist() == ["a"]
 
 
-def test_append_col():
+def test_append_col() -> None:
     adata = AnnData(np.array([[1, 2, 3], [4, 5, 6]]))
 
     adata.obs["new"] = [1, 2]
@@ -649,7 +662,7 @@ def test_delete_col():
     assert adata.obs["o2"].tolist() == [3, 4]
 
 
-def test_set_obs():
+def test_set_obs() -> None:
     adata = AnnData(np.array([[1, 2, 3], [4, 5, 6]]))
 
     adata.obs = pd.DataFrame(dict(a=[3, 4]))
@@ -667,14 +680,14 @@ def test_multicol():
     assert adata.obsm["c"].tolist() == [[0.0, 1.0], [2, 3]]
 
 
-def test_n_obs():
+def test_n_obs() -> None:
     adata = AnnData(np.array([[1, 2], [3, 4], [5, 6]]))
     assert adata.n_obs == 3
     adata1 = adata[:2]
     assert adata1.n_obs == 2
 
 
-def test_equality_comparisons():
+def test_equality_comparisons() -> None:
     adata1 = AnnData(np.array([[1, 2], [3, 4], [5, 6]]))
     adata2 = AnnData(np.array([[1, 2], [3, 4], [5, 6]]))
     with pytest.raises(NotImplementedError):
@@ -689,7 +702,7 @@ def test_equality_comparisons():
         adata1 != 1  # noqa: B015
 
 
-def test_rename_categories():
+def test_rename_categories() -> None:
     X = np.ones((6, 3))
     obs = pd.DataFrame(dict(cat_anno=pd.Categorical(["a", "a", "a", "a", "b", "a"])))
     adata = AnnData(X=X, obs=obs)
@@ -701,15 +714,14 @@ def test_rename_categories():
     adata.uns["tool"]["params"] = dict(groupby="cat_anno")
 
     new_categories = ["c", "d"]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        adata.rename_categories("cat_anno", new_categories)
+    with pytest.warns(FutureWarning, match=r"cat\.rename_categories"):
+        adata.rename_categories("cat_anno", new_categories)  # ty: ignore[deprecated]
 
     assert list(adata.obs["cat_anno"].cat.categories) == new_categories
     assert list(adata.uns["tool"]["cat_array"].dtype.names) == new_categories
 
 
-def test_pickle():
+def test_pickle() -> None:
     import pickle
 
     adata = AnnData()
@@ -717,7 +729,7 @@ def test_pickle():
     assert adata2.obsm.parent is adata2
 
 
-def test_to_df_dense():
+def test_to_df_dense() -> None:
     X_df = adata_dense.to_df()
     layer_df = adata_dense.to_df(layer="test")
 
@@ -751,16 +763,20 @@ def test_convenience(subtests: pytest.Subtests) -> None:
 
     assert adata.raw is not None
     with subtests.test("obs_vector"):
-        assert np.allclose(asarray(adata.obs_vector("b")), np.array([1.0, 2.5]))
+        assert np.allclose(asarray(adata.obs_vector("b")), np.array([1.0, 2.5]))  # ty: ignore[deprecated]
         assert np.allclose(asarray(adata.raw.obs_vector("c")), np.array([3, 6]))
-        assert np.all(adata.obs_vector("anno1") == np.array(["c1", "c2"]))
+        assert np.all(adata.obs_vector("anno1") == np.array(["c1", "c2"]))  # ty: ignore[deprecated]
     with subtests.test("var_vector"):
-        assert np.allclose(asarray(adata.var_vector("s1")), np.array([0, 1.0, 1.5]))
+        assert np.allclose(asarray(adata.var_vector("s1")), np.array([0, 1.0, 1.5]))  # ty: ignore[deprecated]
         assert np.allclose(asarray(adata.raw.var_vector("s2")), np.array([0, 5, 6]))
 
     for obs_k, layer in product(["a", "b", "c", "anno1"], [None, "x2"]):
         assert_same_op_result(
-            adata, adata_dense, AnnData.obs_vector, obs_k, layer=layer
+            adata,
+            adata_dense,
+            AnnData.obs_vector,  # ty: ignore[deprecated]
+            obs_k,
+            layer=layer,
         )
     for obs_k in ["a", "b", "c"]:
         assert_same_op_result(
@@ -768,7 +784,11 @@ def test_convenience(subtests: pytest.Subtests) -> None:
         )
     for var_k, layer in product(["s1", "s2", "anno2"], [None, "x2"]):
         assert_same_op_result(
-            adata, adata_dense, AnnData.var_vector, var_k, layer=layer
+            adata,
+            adata_dense,
+            AnnData.var_vector,  # ty: ignore[deprecated]
+            var_k,
+            layer=layer,
         )
     for var_k in ["s1", "s2", "anno2"]:
         assert_same_op_result(
@@ -820,7 +840,7 @@ def test_to_df_sparse():
     assert df.to_numpy().tolist() == X.tolist()
 
 
-def test_to_df_no_X():
+def test_to_df_no_X() -> None:
     adata = AnnData(
         obs=pd.DataFrame(index=[f"cell-{i:02}" for i in range(20)]),
         var=pd.DataFrame(index=[f"gene-{i:02}" for i in range(30)]),
@@ -848,7 +868,7 @@ def test_to_df_no_X():
     pd.testing.assert_frame_equal(view_actual, view_expected)
 
 
-def test_copy():
+def test_copy() -> None:
     adata_copy = adata_sparse.copy()
 
     def assert_eq_not_id(a, b):
@@ -875,7 +895,7 @@ def test_copy():
             assert_eq_not_id(map_sprs[key], map_copy[key])
 
 
-def test_to_memory_no_copy():
+def test_to_memory_no_copy() -> None:
     adata = gen_adata((3, 5), **GEN_ADATA_NO_XARRAY_ARGS)
     mem = adata.to_memory()
 
@@ -903,7 +923,7 @@ def test_create_adata_from_single_axis_elem(
     )
     kwargs: dict[str, Any] = {f"{axis}{elem_type}": d}
     in_memory = AnnData(**kwargs)
-    assert in_memory.shape == (10, 0) if axis == "obs" else (0, 10)
+    assert in_memory.shape == ((10, 0) if axis == "obs" else (0, 10))
     in_memory.write_h5ad(tmp_path / "adata.h5ad")
     from_disk = ad.read_h5ad(tmp_path / "adata.h5ad")
     assert_equal(from_disk, in_memory)
@@ -928,10 +948,21 @@ def test_transpose_errors_with_backed_arrays(
     else:
         raw_array = elem
 
-    adata = AnnData(**({"X": raw_array} if in_x else {"layers": {"test": raw_array}}))
+    kwargs: dict[str, Any] = (
+        {"X": raw_array} if in_x else {"layers": {"test": raw_array}}
+    )
+    adata = AnnData(**kwargs)
 
     with pytest.raises(ValueError, match=r"Cannot transpose anndata object"):
         adata.transpose()
     if storage == "h5ad":
         assert isinstance(f, h5py.File)
         f.close()
+
+
+def test_protocol_compatibility(adata: AnnData) -> None:
+    # annotated assignments are checked by ty, the asserts at runtime
+    a: AnnDataLike = adata
+    assert isinstance(a, AnnDataLike)
+    m: AnnDataLikeMetadataOnly = adata
+    assert isinstance(m, AnnDataLikeMetadataOnly)

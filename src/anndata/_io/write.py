@@ -67,7 +67,7 @@ def write_csvs(
             filename = dir_uns
         filename /= f"{key}.csv"
         df = value
-        if not isinstance(value, pd.DataFrame):
+        if not isinstance(df, pd.DataFrame):
             value = np.array(value)
             if np.ndim(value) == 0:
                 value = value[None]

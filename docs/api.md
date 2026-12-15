@@ -23,6 +23,17 @@ If you want to write e.g. plotting or validation code for anndata objects, look 
    anndata.acc <accessors>
 ```
 
+`AnnData` provides two runtime checkable protocols for structural subtyping. Use these if you are writing code
+that should work with any class implementing (a subset of) the `AnnData` API, for example plotting code.
+
+```{eval-rst}
+.. autosummary::
+   :toctree: generated/
+
+   types.AnnDataLikeMetadataOnly
+   types.AnnDataLike
+```
+
 (combining-api)=
 
 ## Combining
@@ -86,6 +97,7 @@ You might have more success by assembling the {class}`AnnData` object yourself f
 Writing a complete {class}`AnnData` object to disk in anndata’s native formats `.h5ad` and `zarr`.
 (These functions are also exported as {func}`io.write_h5ad` and {func}`io.write_zarr`.)
 
+<!-- panache-ignore-format-start -->
 ```{eval-rst}
 .. autosummary::
    :toctree: generated/
@@ -99,7 +111,6 @@ Writing a complete {class}`AnnData` object to disk in anndata’s native formats
     .. autosummary::
        :toctree: generated/
 
-       io.read_loom
        AnnData.write_loom
        io.write_h5ad
        io.write_zarr
@@ -107,11 +118,11 @@ Writing a complete {class}`AnnData` object to disk in anndata’s native formats
 .. toctree::
    :hidden:
 
-   generated/anndata.io.read_loom
    generated/anndata.AnnData.write_loom
    generated/anndata.io.write_h5ad
    generated/anndata.io.write_zarr
 ```
+<!-- panache-ignore-format-end -->
 
 Writing individual portions ({attr}`~AnnData.obs`, {attr}`~AnnData.varm` etc.) of the {class}`AnnData` object.
 
@@ -120,6 +131,7 @@ Writing individual portions ({attr}`~AnnData.obs`, {attr}`~AnnData.varm` etc.) o
    :toctree: generated/
 
    io.write_elem
+   io.update
 ```
 
 All of these take a `compat` argument, see {doc}`/write-compat` for what the compatibility profiles do.
@@ -130,7 +142,7 @@ All of these take a `compat` argument, see {doc}`/write-compat` for what the com
    :template: class-minimal
 
    WriteCompat
-   WriteConfig
+   WriteFeatures
 ```
 
 ```{eval-rst}
@@ -168,10 +180,12 @@ In particular, for pytorch-based models.
    experimental.AnnLoader
 ```
 
+<!-- panache-ignore-format-start -->
 :::{class} experimental.AnnCollectionView
 
 A view of {class}`experimental.AnnCollection` with most of the same functions and attributes.
 :::
+<!-- panache-ignore-format-end -->
 
 ```{note}
 `AnnLoader` is deprecated and will be removed in 0.14.
@@ -239,6 +253,7 @@ Types used by the former:
 
 ## Extensions
 
+<!-- panache-ignore-format-start -->
 ```{eval-rst}
 .. autosummary::
    :toctree: generated/
@@ -246,6 +261,7 @@ Types used by the former:
    register_anndata_namespace
 
 ```
+<!-- panache-ignore-format-end -->
 
 Types used by the former:
 
@@ -315,6 +331,7 @@ Types used by the former:
    typing.Index
    typing.InMemoryArray
    typing.AlignedArray
+   typing.AlignedAny
    typing.Storable
    typing.RWAble
 ```

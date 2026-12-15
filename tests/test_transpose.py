@@ -8,7 +8,7 @@ import anndata as ad
 from anndata.tests.helpers import assert_equal, gen_adata, shares_memory
 
 
-def test_transpose_orig():
+def test_transpose_orig() -> None:
     """
     Original test for transpose, should be covered by more thorough tests below, but
     keeping around just in case.
@@ -18,6 +18,7 @@ def test_transpose_orig():
     adata1 = adata.T
     adata1.uns["test123"] = 1
     assert "test123" in adata.uns
+    assert adata1.X is not None
     assert_equal(adata1.X.shape, (3, 5))
     assert_equal(adata1.obsp.keys(), adata.varp.keys())
 

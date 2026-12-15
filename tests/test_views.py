@@ -29,13 +29,14 @@ from anndata._core.index import (
 )
 from anndata._core.views import (
     ArrayView,
+    DataFrameView,
     SparseCSCArrayView,
     SparseCSCMatrixView,
     SparseCSRArrayView,
     SparseCSRMatrixView,
 )
 from anndata._warnings import ImplicitModificationWarning
-from anndata.compat import DaskArray, XDataArray
+from anndata.compat import CSArray, CSMatrix, DaskArray, XDataArray
 from anndata.tests.helpers import (
     BASE_MATRIX_PARAMS,
     CUPY_MATRIX_PARAMS,
@@ -57,7 +58,6 @@ if TYPE_CHECKING:
     from types import EllipsisType, FunctionType
     from typing import Any, Literal
 
-    from anndata.compat import CSArray, CSMatrix
     from anndata.typing import Index
 
 
@@ -87,7 +87,7 @@ subset_func2 = subset_func
 
 
 class NDArraySubclass(np.ndarray):
-    def view(self, dtype=None, typ=None):
+    def view(self, dtype=None, type=None):
         return self
 
 
@@ -156,15 +156,27 @@ def test_views():
     adata_subset = adata[:2, [0, 1]]
 
     assert adata_subset.is_view
+    assert adata_subset.parent is adata
+
+    parentindices = adata_subset.parent_indices
+    assert parentindices is not None
+    oidx, vidx = parentindices
+    assert oidx == slice(2)
+    assert_equal(vidx, np.asarray([0, 1]))
+    with pytest.raises(ValueError, match="assignment destination is read-only"):
+        vidx[1] = 2  # ty:ignore[invalid-assignment]
+
     # now transition to actual object
     with pytest.warns(ad.ImplicitModificationWarning, match=r".*\.obs.*"):
         adata_subset.obs["foo"] = range(2)
     assert not adata_subset.is_view
+    assert adata_subset.parent is None
+    assert adata_subset.parent_indices is None
 
     assert adata_subset.obs["foo"].tolist() == list(range(2))
 
 
-def test_convert_error():
+def test_convert_error() -> None:
     adata = ad.AnnData(np.array([[1, 2], [3, 0]]))
     no_array = [[1], []]
 
@@ -172,7 +184,7 @@ def test_convert_error():
         adata[:, 0].X = no_array
 
 
-def test_view_subset_shapes():
+def test_view_subset_shapes() -> None:
     adata = gen_adata((20, 10), **GEN_ADATA_DASK_ARGS)
 
     view = adata[:, ::2]
@@ -594,7 +606,7 @@ def test_view_setattr_machinery(attr, subset_func, subset_func2):
     assert_equal(actual, view, exact=True)
 
 
-def test_layers_view():
+def test_layers_view() -> None:
     X = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
     L = np.array([[10, 11, 12], [13, 14, 15], [16, 17, 18]])
     real_adata = ad.AnnData(X)
@@ -701,7 +713,7 @@ def test_view_different_type_indices(matrix_type):
     assert_equal(orig[integer_list_mask, :].X, orig.X[integer_list_mask, :])
 
 
-def test_view_retains_ndarray_subclass():
+def test_view_retains_ndarray_subclass() -> None:
     adata = ad.AnnData(np.zeros((10, 10)))
     adata.obsm["foo"] = np.zeros((10, 5)).view(NDArraySubclass)
 
@@ -711,7 +723,7 @@ def test_view_retains_ndarray_subclass():
     assert view.obsm["foo"].shape == (5, 5)
 
 
-def test_modify_uns_in_copy():
+def test_modify_uns_in_copy() -> None:
     # https://github.com/scverse/anndata/issues/571
     adata = ad.AnnData(np.ones((5, 5)), uns={"parent": {"key": "value"}})
     adata_copy = adata[:3].copy()
@@ -754,6 +766,9 @@ def test_viewness_propagation_nan():
     assert not isinstance(v, ArrayView), type(v).mro()
     # this used to break
     v[np.isnan(v)] = 0
+    # full reductions return scalars, not 0-d arrays
+    assert isinstance(adata.X.min(), np.generic), type(adata.X.min()).mro()
+    assert isinstance(np.nanmax(adata.X), np.generic)
 
 
 def test_viewness_propagation_allclose(adata):
@@ -785,12 +800,13 @@ def test_deepcopy_subset(adata, spmat: type[CSMatrix | CSArray]):
     np.testing.assert_array_equal(adata.obsp["arr"].shape, (10, 10))
 
     assert isinstance(adata.obsp["spmat"], spmat)
-    view_type = {
+    view_types: dict[type[CSMatrix | CSArray], type[CSMatrix | CSArray]] = {
         sparse.csr_matrix: SparseCSRMatrixView,
         sparse.csc_matrix: SparseCSCMatrixView,
         sparse.csr_array: SparseCSRArrayView,
         sparse.csc_array: SparseCSCArrayView,
-    }[spmat]
+    }
+    view_type = view_types[spmat]
     assert not isinstance(
         adata.obsp["spmat"],
         view_type,
@@ -825,9 +841,9 @@ def test_view_mixin_copies_data(adata, array_type: type, attr):
 
     view = adata[:50]
     arr_view = view.X if attr == "X" else getattr(view, attr)["arr"]
-    arr_view_copy = arr_view.copy()
 
-    if sparse.issparse(X):
+    if isinstance(arr_view, CSMatrix | CSArray):
+        arr_view_copy = arr_view.copy()
         assert not np.shares_memory(arr_view.indices, arr_view_copy.indices)
         assert not np.shares_memory(arr_view.indptr, arr_view_copy.indptr)
         assert not np.shares_memory(arr_view.data, arr_view_copy.data)
@@ -835,6 +851,8 @@ def test_view_mixin_copies_data(adata, array_type: type, attr):
         arr_view_copy.data[0] = -5
         assert not np.array_equal(arr_view_copy.data, arr_view.data)
     else:
+        assert isinstance(arr_view, np.ndarray)
+        arr_view_copy = arr_view.copy()
         assert not np.shares_memory(arr_view, arr_view_copy)
 
         arr_view_copy[0, 0] = -5
@@ -847,7 +865,7 @@ def test_copy_X_dtype():
     assert adata_c.X.dtype == adata.X.dtype
 
 
-def test_x_none():
+def test_x_none() -> None:
     orig = ad.AnnData(obs=pd.DataFrame(index=np.arange(50)))
     assert orig.shape == (50, 0)
     view = orig[2:4]
@@ -877,24 +895,23 @@ def test_dataframe_view_index_setting():
         ad.ImplicitModificationWarning, match=r"Trying to modify index.*"
     ):
         a2.obs.index = a2.obs.index.map(lambda x: x[-1])
-    assert not isinstance(a2.obs, ad._core.views.DataFrameView)
+    assert not isinstance(a2.obs, DataFrameView)
     assert isinstance(a2.obs, pd.DataFrame)
     assert a1.obs.index.tolist() == ["aa", "bb"]
     assert a2.obs.index.tolist() == ["a", "b"]
 
 
-def _n(t: Callable[..., Any]) -> str:
-    match t.__module__.split(".")[0], t.__name__:
-        case "pandas", name:
-            return f"pd.{name}"
-        case "numpy", name:
-            return f"np.{name}"
-        case mod, name:
-            return f"{mod}.{name}"
+type _IdxFactory = type | FunctionType
 
 
-_IDX_TYPES: list[Callable[..., Any]] = [np.array, pd.Index, pd.Series, pd.array]
-_BOOL_IDX_TYPES: list[Callable[..., Any]] = [pd.Index, pd.Series, pd.array]
+def _n(t: _IdxFactory) -> str:
+    mod = t.__module__.split(".")[0]
+    mod = {"pandas": "pd", "numpy": "np"}.get(mod, mod)
+    return f"{mod}.{t.__name__}"
+
+
+_IDX_TYPES: list[_IdxFactory] = [np.array, pd.Index, pd.Series, pd.array]
+_BOOL_IDX_TYPES: list[_IdxFactory] = [pd.Index, pd.Series, pd.array]
 
 
 # only test 1D since 2D is tested by all the other tests
@@ -953,7 +970,7 @@ def test_ellipsis_index(
 )
 def test_index_3d_errors(index: tuple[int | EllipsisType, ...], expected_error: str):
     with pytest.raises(IndexError, match=expected_error):
-        gen_adata((10, 10))[index]  # type: ignore[index]  # deliberately invalid
+        gen_adata((10, 10))[index]  # ty: ignore[invalid-argument-type]  # deliberately invalid
 
 
 @pytest.mark.parametrize(
@@ -980,13 +997,13 @@ def test_index_float_sequence_raises_error(
 ) -> None:
     adata = gen_adata((10, 10))
     with pytest.raises(IndexError, match=r"has floating point values"):
-        adata[index]  # type: ignore[index]  # deliberately invalid
+        adata[index]  # ty: ignore[invalid-argument-type]  # deliberately invalid
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_index_integral_float_sequence(dtype: type[np.floating]) -> None:
     adata = gen_adata((10, 10))
-    subset = adata[np.array([1.0, 3.0], dtype=dtype)]
+    subset = adata[np.array([1.0, 3.0], dtype=dtype)]  # ty: ignore[invalid-argument-type]  # integral floats work, but aren’t part of `Index`
     assert subset.obs_names.equals(adata.obs_names[[1, 3]])
 
 
@@ -1126,13 +1143,13 @@ def test_double_index_jax(*, to_bool: bool, mixed: bool) -> None:
     subset = [0, 1, 3, 4]
     v1 = adata[subset, :]
     subset1 = jnp.array([0, 1, 2, 3, 4, 5])
-    subset2 = (np_mod := (np if mixed else jnp)).array(subset)
+    subset2 = (np if mixed else jnp).array(subset)
     if to_bool:
-        bool_mask = np_mod.zeros(6).astype("bool")
         if mixed:
+            bool_mask = np.zeros(6).astype("bool")
             bool_mask[subset2] = True
         else:
-            bool_mask = bool_mask.at[subset2].set(True)  # noqa: PD008
+            bool_mask = jnp.zeros(6).astype("bool").at[subset2].set(True)  # noqa: PD008
         v2 = adata[jnp.zeros(10).astype("bool").at[subset1].set(True), :][bool_mask, :]  # noqa: PD008
     else:
         v2 = adata[subset1, :][subset2, :]

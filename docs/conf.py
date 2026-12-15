@@ -69,8 +69,8 @@ always_use_bars_union = True  # use `|`, not `Union` in types even when on Pytho
 
 
 def setup(app: Sphinx) -> None:
-    app.add_generic_role("small", partial(nodes.inline, classes=["small"]))  # type: ignore[arg-type]
-    app.add_generic_role("smaller", partial(nodes.inline, classes=["smaller"]))  # type: ignore[arg-type]
+    app.add_generic_role("small", partial(nodes.inline, classes=["small"]))  # ty: ignore[invalid-argument-type]  # Sphinx types `nodeclass` as `type[Node]`, but any callable returning a node works
+    app.add_generic_role("smaller", partial(nodes.inline, classes=["smaller"]))  # ty: ignore[invalid-argument-type]  # see above
 
     # https://github.com/mkdocstrings/python/issues/339
     from sphinx.domains import ObjType
@@ -111,11 +111,11 @@ intersphinx_mapping = intersphinx("mudata", core=False) | dict(
     fsspec=("https://filesystem-spec.readthedocs.io/en/stable/", None),
     h5py=("https://docs.h5py.org/en/latest", None),
     hdf5plugin=("https://hdf5plugin.readthedocs.io/en/latest", None),
-    kvikio=("https://docs.rapids.ai/api/kvikio/stable/", None),
+    kvikio=("https://docs.nvidia.com/kvikio/latest/", None),
     loompy=("https://linnarssonlab.org/loompy", None),
     obstore=("https://developmentseed.org/obstore/latest/", None),
     packaging=("https://packaging.pypa.io/en/stable/", None),
-    scverse_misc=("https://scverse-misc.readthedocs.io/stable", None),
+    scverse_misc=("https://misc.scverse.org/stable", None),
     sklearn=("https://scikit-learn.org/stable", None),
     xarray=("https://docs.xarray.dev/en/stable", None),
     zarr=("https://zarr.readthedocs.io/en/stable/", None),
@@ -163,8 +163,12 @@ nitpick_ignore = [  # APIs without an intersphinx entry
     ("py:class", "anndata._core.raw.Raw"),
     ("py:class", "pandas.api.typing.NAType"),
     ("py:class", "anndata.utils.Default"),
+    ("py:class", "anndata.experimental.multi_files._anncollection.LazyAttrData"),
+    # recursive, so sphinx-autodoc-typehints doesn’t expand it
+    ("py:type", "anndata.experimental.multi_files._anncollection.ConvertType"),
     # TODO: remove zappy support; the zappy repo is archived
     ("py:class", "anndata.compat.ZappyArray"),
+    ("py:class", "'0.1.0'})"),  # https://github.com/sphinx-doc/sphinx/issues/14159
     #### type variables (in generic bases, PEP 695 ones are rendered as `typing.*`)
     *(t for v in "DIMR" for t in [("py:class", v), ("py:obj", f"typing.{v}")]),
 ]

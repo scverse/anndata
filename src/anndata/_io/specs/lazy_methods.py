@@ -3,17 +3,20 @@ from __future__ import annotations
 from contextlib import contextmanager
 from functools import partial, singledispatch
 from pathlib import Path
-from typing import TYPE_CHECKING, overload
+from typing import TYPE_CHECKING
 
 import h5py
 import numpy as np
 import pandas as pd
 import zarr
-from scipy import sparse
+from zarr.registry import get_ndbuffer_class
 
 import anndata as ad
+from anndata import compat
 from anndata._core.file_backing import filename, get_elem_name
-from anndata._core.xarray import Dataset2D, requires_xarray
+from anndata._core.sparse_dataset import BackedSparseMatrix, get_np_module, is_gpu
+from anndata._core.xarray import DS_UNNAMED_INDEX_NAME, Dataset2D, requires_xarray
+from anndata._io.utils import DfChild, df_children, read_df_index
 from anndata.compat import DaskArray, XDataset, XVariable, pandas_as_str
 
 from .registry import _LAZY_REGISTRY, IOSpec, read_elem
@@ -35,33 +38,22 @@ if TYPE_CHECKING:
     ]
 
 
-@overload
 @contextmanager
-def maybe_open_h5(
-    path: Path | h5py.File, /, elem_name: str
-) -> Generator[h5py.File]: ...
-@overload
-@contextmanager  # D actually accepts anything, but that’d confuse the type checker
-def maybe_open_h5[D: (zarr.Group, CSRDataset, CSCDataset)](
-    obj: D, /, elem_name: str
-) -> Generator[D]: ...
-@contextmanager
-def maybe_open_h5(
-    path_or_other: Path | h5py.File | zarr.Group | CSRDataset | CSCDataset,
-    /,
-    elem_name: str,
-) -> Generator[h5py.File | zarr.Group | CSRDataset | CSCDataset]:
+def maybe_open_h5[D: zarr.Group | CSRDataset | CSCDataset](
+    path_or_other: Path | D, /, elem_name: str
+) -> Generator[h5py.Dataset | h5py.Group | D]:
     if not isinstance(path_or_other, Path):
         yield path_or_other
         return
-    file = h5py.File(path_or_other, "r")
-    try:
+    with h5py.File(path_or_other, "r") as file:
         yield file[elem_name]
-    finally:
-        file.close()
 
 
 _DEFAULT_STRIDE = 1000
+
+
+def _gpu_meta() -> bool:
+    return is_gpu() and compat.is_cupy_importable() and get_np_module().is_available()
 
 
 def compute_chunk_layout_for_axis_size(
@@ -94,7 +86,7 @@ def make_dask_chunk(
 
 
 def _compute_chunk(
-    f: h5py.File | CSRDataset | CSCDataset, block_info: BlockInfo
+    f: h5py.Dataset | h5py.Group | CSRDataset | CSCDataset, block_info: BlockInfo
 ) -> CSMatrix | CSArray | CupyCSMatrix | np.typing.NDArray:
     # See https://github.com/scverse/anndata/pull/2005 for why
     # should_cache_indptr is False.
@@ -118,9 +110,9 @@ def _compute_chunk(
 
 
 @singledispatch
-def get_chunksize(obj) -> tuple[int, ...]:
+def get_chunksize(obj: object) -> tuple[int, ...]:
     if hasattr(obj, "chunks"):
-        return obj.chunks
+        return obj.chunks  # ty: ignore[invalid-explicit-return]  # duck-typed via `hasattr`
     msg = "object of type {type(obj)} has no recognized chunks"
     raise ValueError(msg)
 
@@ -171,7 +163,7 @@ def read_sparse_as_dask(
     chunk_layout = (
         (chunks_minor, chunks_major) if is_csc else (chunks_major, chunks_minor)
     )
-    memory_format = sparse.csc_matrix if is_csc else sparse.csr_matrix
+    memory_format = BackedSparseMatrix.memory_class(csr=not is_csc, gpu=_gpu_meta())
     make_chunk = partial(make_dask_chunk, path_or_sparse_dataset, elem_name)
     da_mtx = da.map_blocks(
         make_chunk,
@@ -255,6 +247,9 @@ def read_zarr_array(
         else:
             chunks = elem.chunks
 
+    if not is_gpu() or _gpu_meta():
+        meta = get_ndbuffer_class().empty((0,) * elem.ndim, elem.dtype)
+        return da.from_array(elem, chunks=chunks, meta=meta.as_ndarray_like())
     return da.from_zarr(elem, chunks=chunks)
 
 
@@ -263,6 +258,8 @@ def _gen_xarray_dict_iterator_from_elems(
     dim_name: str,
     index: pd.Index,
 ) -> Generator[tuple[str, XVariable]]:
+    from xarray.core.indexing import LazilyIndexedArray
+
     from anndata.experimental.backed._lazy_arrays import CategoricalArray, MaskedArray
 
     from ...compat import xarray as xr
@@ -273,7 +270,7 @@ def _gen_xarray_dict_iterator_from_elems(
         elif isinstance(v, CategoricalArray | MaskedArray) and k != dim_name:
             variable = xr.Variable(
                 [dim_name],
-                data=xr.core.indexing.LazilyIndexedArray(v),
+                data=LazilyIndexedArray(v),
                 attrs={
                     "base_path_or_zarr_group": v.base_path_or_zarr_group,
                     "elem_name": v.elem_name,
@@ -302,6 +299,8 @@ def _read_index(elem: StorageType) -> pd.Index:
 
 @_LAZY_REGISTRY.register_read(zarr.Group, IOSpec("dataframe", "0.2.0"))
 @_LAZY_REGISTRY.register_read(h5py.Group, IOSpec("dataframe", "0.2.0"))
+@_LAZY_REGISTRY.register_read(zarr.Group, IOSpec("dataframe", "0.3.0"))
+@_LAZY_REGISTRY.register_read(h5py.Group, IOSpec("dataframe", "0.3.0"))
 @requires_xarray
 def read_dataframe(
     elem: h5py.Group | zarr.Group,
@@ -310,25 +309,40 @@ def read_dataframe(
     use_range_index: bool = False,
     chunks: tuple[int | None, ...] | None = None,
 ) -> Dataset2D:
-    attrs: Mapping[str, Any] = elem.attrs
+    children = df_children(elem)
+    idx, columns = children.index, children.columns
+    idx_name: str | None = None
+    idx_key: str | None = None
+    if idx is None:  # optional from v0.3.0 on
+        use_range_index = True
+    else:
+        # `to_memory` turns this back into an unnamed index
+        idx_name = DS_UNNAMED_INDEX_NAME if idx.name is None else idx.name
+        idx_key = idx.key
+        columns = [*columns, DfChild(idx_name, idx_key)]
     # going through dask for reading into memory the index doesn't make sense, hence the ternary.
     elem_dict = {
-        k: _reader.read_elem(elem[k], chunks=chunks)
-        if (use_range_index and k == attrs["_index"]) or k != attrs["_index"]
+        name: _reader.read_elem(elem[k], chunks=chunks)
+        if use_range_index or k != idx_key
         else _read_index(elem[k])
-        for k in [*attrs["column-order"], attrs["_index"]]
+        for name, k in columns
     }
-    if pd.api.types.is_string_dtype(elem_dict[attrs["_index"]]) and not use_range_index:
-        elem_dict[attrs["_index"]] = pandas_as_str(elem_dict[attrs["_index"]])
+    if (
+        idx_name is not None
+        and pd.api.types.is_string_dtype(elem_dict[idx_name])
+        and not use_range_index
+    ):
+        elem_dict[idx_name] = pandas_as_str(elem_dict[idx_name])
     # If we use a range index, the coord axis needs to have the special dim name
     # which is used below as well.
-    if not use_range_index:
-        dim_name = attrs["_index"]
+    if idx_name is not None and not use_range_index:
+        dim_name = idx_name
         # no sense in reading this in multiple times since xarray requires an in-memory index
         index = elem_dict[dim_name]
     else:
         dim_name = DUMMY_RANGE_INDEX_KEY
-        index = pd.RangeIndex(len(elem_dict[attrs["_index"]])).astype("str")
+        index = read_df_index(elem) if idx_name is None else elem_dict[idx_name]
+        index = pd.RangeIndex(len(index)).astype("str")
     elem_xarray_dict = dict(
         _gen_xarray_dict_iterator_from_elems(elem_dict, dim_name, index)
     )
@@ -341,7 +355,8 @@ def read_dataframe(
     ds.is_backed = True
     # We ensure the indexing_key attr always points to the true index
     # so that the roundtrip works even for the `use_range_index` `True` case
-    ds.true_index_dim = attrs["_index"]
+    if idx_name is not None:
+        ds.true_index_dim = idx_name
     return ds
 
 
@@ -364,8 +379,8 @@ def read_categorical(
     elem_name = get_elem_name(elem)
     attrs: Mapping[str, Any] = elem.attrs
     return CategoricalArray(
-        codes=elem["codes"],
-        categories=elem["categories"],
+        codes=elem["codes"],  # ty: ignore[invalid-argument-type]  # `Group.__getitem__` can return a group or an array
+        categories=elem["categories"],  # ty: ignore[invalid-argument-type]  # `Group.__getitem__` can return a group or an array
         ordered=attrs["ordered"],
         base_path_or_zarr_group=base_path_or_zarr_group,
         elem_name=elem_name,
@@ -397,8 +412,8 @@ def read_nullable(
     else:
         values = elem["values"]
     return MaskedArray(
-        values=values,
-        mask=elem["mask"],
+        values=values,  # ty: ignore[invalid-argument-type]  # `Group.__getitem__` can return a group or an array
+        mask=elem["mask"],  # ty: ignore[invalid-argument-type]  # `Group.__getitem__` can return a group or an array
         dtype_str=encoding_type,
         base_path_or_zarr_group=base_path_or_zarr_group,
         elem_name=elem_name,

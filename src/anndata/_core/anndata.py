@@ -21,13 +21,11 @@ from natsort import natsorted
 from pandas.api.types import infer_dtype
 from scverse_misc import Deprecation, deprecated
 
-from anndata._core.access import ElementRef
-from anndata.types import SupportsArrayApiBase
-
 from .. import utils
+from .._core.access import ElementRef
 from .._settings import settings
 from .._warnings import ImplicitModificationWarning
-from .._write_compat import WriteCompat
+from .._write_compat import WriteCompat, WriteFeatures
 from ..compat import (
     AwkArray,
     CSArray,
@@ -41,6 +39,7 @@ from ..compat import (
     pandas_as_str,
 )
 from ..logging import anndata_logger as logger
+from ..types import AnnDataLikeMetadataOnly, SupportsArrayApiBase
 from ..utils import (
     asarray,
     axis_len,
@@ -81,6 +80,7 @@ from .views import (
 from .xarray import Dataset2D
 
 if TYPE_CHECKING:
+    from collections.abc import Hashable
     from os import PathLike
     from typing import Any, ClassVar, Literal
 
@@ -91,20 +91,29 @@ if TYPE_CHECKING:
     from anndata.typing import RWAble
 
     from .._types import ReduceFunc
-    from .._write_compat import WriteConfig
     from ..acc import (
+        AdAcc,
         AdRef,
         Array,
         DataFrameLike,
+        DFAcc,
         GraphAcc,
+        ItemAcc,
         LayerAcc,
         MapAcc,
-        MetaAcc,
         MultiAcc,
         RefAcc,
     )
     from ..types import WriteCompatStr
-    from ..typing import AlignedArray, Index, Index1D, Storable, _Index, _Index1DNorm
+    from ..typing import (
+        AlignedArray,
+        Index,
+        Index1D,
+        Storable,
+        _Index,
+        _Index1DNorm,
+        _Index1DNormBase,
+    )
     from .aligned_df import IntoAlignedDf
     from .aligned_mapping import AxisArraysView, LayersView, PairwiseArraysView
     from .index import NumpyIdx1D, SubsetIdx
@@ -231,25 +240,7 @@ class AnnData:  # noqa: PLW1641
     .. _scikit-learn: http://scikit-learn.org/
     """
 
-    _DONT_HIDE_DEPRECATED: ClassVar = {"concatenate"}
-
     _BACKED_ATTRS: ClassVar[list[str]] = ["X", "raw.X"]
-
-    # backwards compat
-    _H5_ALIASES: ClassVar[dict[str, set[str]]] = dict(
-        X={"X", "_X", "data", "_data"},
-        obs={"obs", "_obs", "smp", "_smp"},
-        var={"var", "_var"},
-        uns={"uns"},
-        obsm={"obsm", "_obsm", "smpm", "_smpm"},
-        varm={"varm", "_varm"},
-        layers={"layers", "_layers"},
-    )
-
-    _H5_ALIASES_NAMES: ClassVar[dict[str, set[str]]] = dict(
-        obs={"obs_names", "smp_names", "row_names", "index"},
-        var={"var_names", "col_names", "index"},
-    )
 
     _accessors: ClassVar[set[str]] = set()
 
@@ -257,7 +248,6 @@ class AnnData:  # noqa: PLW1641
     _adata_ref: AnnData | None
     _oidx: _Index1DNorm[IndexManager] | None
     _vidx: _Index1DNorm[IndexManager] | None
-    _is_view: bool
 
     # data attributes, set by both `_init_as_view` and `_init_as_actual`
     _obs: pd.DataFrame | Dataset2D
@@ -337,7 +327,6 @@ class AnnData:  # noqa: PLW1641
         oidx: _Index1DNorm[IndexManager] | int | np.integer,
         vidx: _Index1DNorm[IndexManager] | int | np.integer,
     ) -> None:
-        self._is_view = True
         if isinstance(oidx, int | np.integer):
             if not (-adata_ref.n_obs <= oidx < adata_ref.n_obs):
                 msg = f"Observation index `{oidx}` is out of range."
@@ -407,7 +396,6 @@ class AnnData:  # noqa: PLW1641
         filemode: Literal["r", "r+"] | None = None,
     ) -> None:
         # view attributes
-        self._is_view = False
         self._adata_ref = None
         self._oidx = None
         self._vidx = None
@@ -522,7 +510,8 @@ class AnnData:  # noqa: PLW1641
         self.obsp = obsp
         self.varp = varp
 
-        # Backwards compat for connectivities matrices in uns["neighbors"]
+        # Backwards compat for connectivities matrices in uns["neighbors"],
+        # still needed for scanpy<1.13.1’s pre-0.7 `pbmc3k_processed` dataset
         _move_adj_mtx({"uns": self._uns, "obsp": self._obsp})
         self._check_dimensions()
         if settings.check_uniqueness:
@@ -534,9 +523,6 @@ class AnnData:  # noqa: PLW1641
             )
             if {"raw", "raw.X"} & set(self.file):
                 raw = dict(X=None, **(raw or {}))
-
-        # clean up old formats
-        self._clean_up_old_format(uns)
 
         # layers
         self.layers = layers
@@ -813,7 +799,8 @@ class AnnData:  # noqa: PLW1641
             self._init_as_actual(self.copy())
         setattr(self, f"_{attr}", value)
         self._set_dim_index(value_idx, attr)
-        if not len(value.columns):
+        # `Dataset2D.columns` is computed from the keys, so it can’t be cast
+        if isinstance(value, pd.DataFrame) and not len(value.columns):
             value.columns = value.columns.astype(str)
 
     def _prep_dim_index(self, value, attr: str) -> pd.Index:
@@ -877,7 +864,7 @@ class AnnData:  # noqa: PLW1641
         self._set_dim_df(value, "obs")
 
     @obs.deleter
-    def obs(self):
+    def obs(self) -> None:
         self.obs = pd.DataFrame({}, index=self.obs_names)
 
     @property
@@ -900,7 +887,7 @@ class AnnData:  # noqa: PLW1641
         self._set_dim_df(value, "var")
 
     @var.deleter
-    def var(self):
+    def var(self) -> None:
         self.var = pd.DataFrame({}, index=self.var_names)
 
     @property
@@ -933,7 +920,7 @@ class AnnData:  # noqa: PLW1641
         self._uns = value
 
     @uns.deleter
-    def uns(self):
+    def uns(self) -> None:
         self.uns = OrderedDict()
 
     obsm: AlignedMappingProperty[AxisArrays, AxisArraysView, str] = (
@@ -993,7 +980,7 @@ class AnnData:  # noqa: PLW1641
             ),
         )
     )
-    def obs_keys(self) -> list[str]:
+    def obs_keys(self) -> list[Hashable]:
         """List keys of observation annotation :attr:`obs`."""
         return list(self._obs.keys())
 
@@ -1006,7 +993,7 @@ class AnnData:  # noqa: PLW1641
             ),
         )
     )
-    def var_keys(self) -> list[str]:
+    def var_keys(self) -> list[Hashable]:
         """List keys of variable annotation :attr:`var`."""
         return list(self._var.keys())
 
@@ -1056,7 +1043,7 @@ class AnnData:  # noqa: PLW1641
     @property
     def is_view(self) -> bool:
         """`True` if object is view of another AnnData object, `False` otherwise."""
-        return self._is_view
+        return self.parent is not None
 
     @property
     def filename(self) -> Path | None:
@@ -1103,6 +1090,32 @@ class AnnData:  # noqa: PLW1641
             # Setting `X` to `None` now would raise an error because `self.isbacked`.
             self.layers.pop(None, None)
 
+    @property
+    def parent(self) -> AnnData | None:
+        """The parent AnnData object if object is a view, `None` otherwise."""
+        return self._adata_ref
+
+    @property
+    def parent_indices(self) -> tuple[_Index1DNormBase, _Index1DNormBase] | None:
+        """If object is a view, its indices relative to its parent. `None` otherwise.
+
+        Do not modify the return values! In the interest of performance, these are references
+        to the same objects used by the view, modifying them will change where the view is
+        pointing to.
+        """
+        if self.parent is None:
+            return None
+
+        def get_idx(idx):
+            if isinstance(idx, IndexManager):
+                idx = idx.get_default()
+            if isinstance(idx, np.ndarray):
+                idx = idx.view()
+                idx.flags.writeable = False
+            return idx
+
+        return tuple(get_idx(i) for i in (self._oidx, self._vidx))
+
     def _set_backed(self, attr, value):
         from .._io.utils import write_attribute
 
@@ -1114,15 +1127,17 @@ class AnnData:  # noqa: PLW1641
         return _normalize_indices(index, self.obs_names, self.var_names)
 
     @overload
-    def __getitem__(self, index: MetaAcc) -> DataFrameLike: ...
+    def __getitem__(self, index: DFAcc) -> DataFrameLike: ...
+    @overload
+    def __getitem__(self, index: ItemAcc) -> object: ...
     @overload
     def __getitem__(self, index: LayerAcc | MultiAcc | GraphAcc) -> AlignedArray: ...
     @overload
     def __getitem__(self, index: AdRef) -> Array: ...
     @overload
-    def __getitem__(self, index: Index) -> AnnData: ...
+    def __getitem__(self, index: Index | AdAcc) -> AnnData: ...
     def __getitem__(
-        self, index: Index | AdRef | RefAcc | MapAcc
+        self, index: Index | AdRef | RefAcc | MapAcc | AdAcc
     ) -> AnnData | DataFrameLike | AlignedArray | Array:
         """Slice AnnData object or retrieve an array using an accessor.
 
@@ -1136,23 +1151,27 @@ class AnnData:  # noqa: PLW1641
             - an :class:`~anndata.acc.AdRef`, returning the referenced 1D or 2D array,
               e.g. `adata[A.obs["cell-type"]]` or `adata[A.layers["counts"][:, "gene-1"]]`;
             - a :term:`reference accessor`, returning the full element (see :meth:`~anndata.acc.RefAcc.get`),
-              e.g. `adata[A.obs]` or `adata[A.obsm["pca"]]`.
+              e.g. `adata[A.obs]` or `adata[A.obsm["pca"]]`;
+            - an :class:`~anndata.acc.AdAcc`, returning the nested AnnData object it is cast from,
+              e.g. `adata[A.uns["nested"].AD]`.
 
             Mapping accessors like `A.obsm` raise an :class:`IndexError`, as they don’t refer to an array.
         """
-        from ..acc import AdRef, MapAcc, RefAcc
+        from ..acc import AdAcc, AdRef, MapAcc, RefAcc
 
         if isinstance(index, AdRef):
             return index.acc.get(self, index.idx)
         elif isinstance(index, RefAcc):
             return index.get(self)
+        elif isinstance(index, AdAcc):
+            return index.container(self)
         elif isinstance(index, MapAcc):
             msg = f"Cannot index with {index} because this is not a path to an array-like structure."
             raise IndexError(msg)
 
         return self._getitem(index)
 
-    def __setitem__(self, index: AdRef | RefAcc, value: object) -> None:
+    def __setitem__(self, index: AdRef | RefAcc | AdAcc, value: object) -> None:
         """Set an array or element using an accessor.
 
         Parameters
@@ -1163,16 +1182,26 @@ class AnnData:  # noqa: PLW1641
             - an :class:`~anndata.acc.AdRef`, assigning into the referenced 1D or 2D array,
               e.g. `adata[A.obs["cell-type"]] = ...` or `adata[A.layers["counts"][:, "gene-1"]] = ...`;
             - a :term:`reference accessor`, replacing the full element (see :meth:`~anndata.acc.RefAcc.set`),
-              e.g. `adata[A.obs] = ...` or `adata[A.obsm["pca"]] = ...`.
+              e.g. `adata[A.obs] = ...` or `adata[A.obsm["pca"]] = ...`;
+            - an :class:`~anndata.acc.AdAcc`, replacing the nested AnnData object it is cast from,
+              e.g. `adata[A.uns["nested"].AD] = ...`.
         value
             The value to assign.
         """
-        from ..acc import NO_IDX, AdRef, MapAcc, RefAcc
+        from ..acc import NO_IDX, AdAcc, AdRef, MapAcc, RefAcc
 
         if isinstance(index, AdRef):
             index.acc.set(self, index.idx, value)
         elif isinstance(index, RefAcc):
             index.set(self, NO_IDX, value)
+        elif isinstance(index, AdAcc):
+            if index.scope is None:
+                msg = f"Cannot replace the object itself via {index!r}."
+                raise TypeError(msg)
+            if not isinstance(value, AnnDataLikeMetadataOnly):
+                msg = f"Cannot set {index!r} to {type(value).__name__}, not an AnnData-like object."
+                raise TypeError(msg)
+            index.scope.set(self, NO_IDX, value)
         elif isinstance(index, MapAcc):
             msg = f"Cannot index with {index} because this is not a path to an array-like structure."
             raise IndexError(msg)
@@ -1217,6 +1246,12 @@ class AnnData:  # noqa: PLW1641
     ) -> None:
         pass  # this is handled automatically by the categorical arrays themselves i.e., they dedup upon access.
 
+    @deprecated(
+        Deprecation(
+            "0.14",
+            "Use `adata.obs[key] = adata.obs[key].cat.rename_categories(categories)` instead.",
+        )
+    )
     def rename_categories(self, key: str, categories: Sequence[Any]):
         """\
         Rename categories of annotation `key` in :attr:`obs`, :attr:`var`,
@@ -1584,7 +1619,7 @@ class AnnData:  # noqa: PLW1641
         self,
         *,
         store_type: Literal["h5", "zarr"] | None = None,
-        compat: WriteConfig | WriteCompatStr = WriteCompat.DEFAULT,
+        compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
     ) -> bool:
         """Whether or not an `AnnData` object can be written to disk for a given store type.
 
@@ -1603,7 +1638,7 @@ class AnnData:  # noqa: PLW1641
             this new type's evaluation as a boolean will not change from the current behavior i.e.,
             `bool(adata.unwriteable())` will always evaluate the same.
         """
-        compat = WriteCompat.or_config(compat)
+        compat = WriteFeatures(compat)
         if _non_2d_message(self.X, name="X") is not None:
             return True
         for value in self.layers.values():
@@ -1611,13 +1646,9 @@ class AnnData:  # noqa: PLW1641
                 return True
 
         from anndata._io.specs.registry import _REGISTRY
-        from anndata.acc import AdRef, RefAcc
+        from anndata.acc import AdAcc, AdRef, RefAcc
 
-        writeable_elems = {
-            src_type
-            for (dest_type, src_type, __) in _REGISTRY.write
-            if store_type is None or store_type in dest_type.__module__
-        }
+        writeable_elems = _REGISTRY.writeable_types(compat, store_type)
 
         def predicate(  # noqa: PLR0911
             elem: RWAble | Raw,
@@ -1664,9 +1695,13 @@ class AnnData:  # noqa: PLW1641
                 return accumulate or any(
                     predicate(v, accumulate=accumulate) for v in elem.values()
                 )
-            if isinstance(elem, AdRef | RefAcc):
-                # writeable, but only with the `accessor` flag and a known project
-                if accumulate or not compat.accessor:
+            if isinstance(elem, AdRef | RefAcc | AdAcc):
+                # subclasses use their base’s writer, which needs a known project
+                if accumulate or not any(
+                    isinstance(elem, t)
+                    for t in (AdRef, RefAcc, AdAcc)
+                    if t in writeable_elems
+                ):
                     return True
                 from anndata.acc._entry_points import to_json
 
@@ -1707,7 +1742,7 @@ class AnnData:  # noqa: PLW1641
         ):
             utils.warn_names_duplicates("var")
 
-    def __contains__(self, key: AdRef | RefAcc | MapAcc) -> bool:
+    def __contains__(self, key: AdRef | RefAcc | MapAcc | AdAcc) -> bool:
         """Check if array is in AnnData via its path as an accessor.
 
         When passed a :class:`~anndata.acc.MapAcc`,
@@ -1720,19 +1755,10 @@ class AnnData:  # noqa: PLW1641
             An accessor pointing to an array that might or might not be in `self`.
 
         """
-        from ..acc import AdRef, GraphMapAcc, LayerMapAcc, MapAcc, MultiMapAcc, RefAcc
+        from ..acc import AdAcc, AdRef, MapAcc, RefAcc
 
         match key:
-            case LayerMapAcc():
-                return bool(self.layers)
-            case MultiMapAcc():
-                return bool(getattr(self, f"{key.dim}m"))
-            case GraphMapAcc():
-                return bool(getattr(self, f"{key.dim}p"))
-            case MapAcc():  # to check MapAccs, we need to know the attribute name
-                msg = f"Unknown MapAcc subclass {type(key)}."
-                raise TypeError(msg)
-            case RefAcc():
+            case AdAcc() | MapAcc() | RefAcc():
                 return key.isin(self)
             case AdRef():
                 return key.acc.isin(self, key.idx)
@@ -1770,8 +1796,13 @@ class AnnData:  # noqa: PLW1641
         compression: Literal["gzip", "lzf"] | None = None,
         compression_opts: int | object = None,
         as_dense: Sequence[str] = (),
-        use: AdRef | RefAcc | MapAcc | Sequence[AdRef | RefAcc | MapAcc] | None = None,
-        compat: WriteConfig | WriteCompatStr = WriteCompat.DEFAULT,
+        use: AdRef
+        | RefAcc
+        | MapAcc
+        | AdAcc
+        | Sequence[AdRef | RefAcc | MapAcc | AdAcc]
+        | None = None,
+        compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
     ):
         """\
         Write `.h5ad`-formatted hdf5 file.
@@ -1839,7 +1870,7 @@ class AnnData:  # noqa: PLW1641
         use
             Only write the element(s) referenced by this accessor (or list of accessors) into an existing AnnData store,
             e.g. `A.obs["a"]` (a single column, updating the column order), `A.obs`, `A.X`,
-            `A.layers["counts"]`, `A.layers`, `A.obsm["pca"]`, or `A.obsp`.
+            `A.layers["counts"]`, `A.layers`, `A.obsm["pca"]`, `A.obsp`, or a nested AnnData object like `A.uns["n"].AD`.
             Lists such as `[A.X, *A.obs[["a", "b"]]]` are written together after validating all entries.
         compat
             Which anndata version’s write behavior to target, see :class:`~anndata.WriteCompat`.
@@ -1923,8 +1954,13 @@ class AnnData:  # noqa: PLW1641
         chunks: tuple[int, ...] | None = None,
         convert_strings_to_categoricals: bool = True,
         consolidate_metadata: bool = True,
-        use: AdRef | RefAcc | MapAcc | Sequence[AdRef | RefAcc | MapAcc] | None = None,
-        compat: WriteConfig | WriteCompatStr = WriteCompat.DEFAULT,
+        use: AdRef
+        | RefAcc
+        | MapAcc
+        | AdAcc
+        | Sequence[AdRef | RefAcc | MapAcc | AdAcc]
+        | None = None,
+        compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
     ):
         """\
         Write a hierarchical Zarr array store.
@@ -1942,7 +1978,7 @@ class AnnData:  # noqa: PLW1641
         use
             Only write the element(s) referenced by this accessor (or list of accessors) into an existing AnnData store,
             e.g. `A.obs["a"]` (a single column, updating the column order), `A.obs`, `A.X`,
-            `A.layers["counts"]`, `A.layers`, `A.obsm["pca"]`, or `A.obsp`.
+            `A.layers["counts"]`, `A.layers`, `A.obsm["pca"]`, `A.obsp`, or a nested AnnData object like `A.uns["n"].AD`.
             Lists such as `[A.X, *A.obs[["a", "b"]]]` are written together after validating all entries.
         compat
             Which anndata version’s write behavior to target, see :class:`~anndata.WriteCompat`.
@@ -1983,7 +2019,7 @@ class AnnData:  # noqa: PLW1641
             raise ValueError(msg)
         start = 0
         n = self.n_obs
-        for _ in range(int(n // chunk_size)):
+        for _ in range(n // chunk_size):
             end = start + chunk_size
             yield (X[start:end], start, end)
             start = end
@@ -2050,42 +2086,6 @@ class AnnData:  # noqa: PLW1641
         if (adata_ref := self._adata_ref) is None:  # i.e. not a view
             return self.X is not None
         return adata_ref.X is not None
-
-    # --------------------------------------------------------------------------
-    # all of the following is for backwards compat
-    # --------------------------------------------------------------------------
-
-    @property
-    @deprecated(Deprecation("0.7.2", deprecation_msg("isview", "is_view")))
-    def isview(self) -> bool:
-        """Whether or not this object is a view."""
-        return self.is_view
-
-    def _clean_up_old_format(self, uns):
-        # multicolumn keys
-        # all of the rest is only for backwards compat
-        for bases in [["obs", "smp"], ["var"]]:
-            axis = bases[0]
-            for k in [f"{p}{base}_keys_multicol" for p in ["", "_"] for base in bases]:
-                if uns and k in uns:
-                    keys = list(uns[k])
-                    del uns[k]
-                    break
-            else:
-                keys = []
-            # now, for compat, fill the old multicolumn entries into obsm and varm
-            # and remove them from obs and var
-            m_attr = getattr(self, f"_{axis}m")
-            for key in keys:
-                m_attr[key] = self._get_and_delete_multicol_field(axis, key)
-
-    def _get_and_delete_multicol_field(self, a, key_multicol):
-        df: pd.DataFrame = getattr(self, a)
-        keys = [k for k in df.columns if k.startswith(key_multicol)]
-        values = df[keys].to_numpy()
-        for k in keys:
-            del df[k]
-        return values
 
 
 def _widen_layers_type[T](

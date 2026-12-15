@@ -92,7 +92,7 @@ def backed_mode(request) -> Literal["r+", "r", False]:
 
 
 @pytest.fixture(params=(("X",), ()))
-def as_dense(request) -> tuple[str] | tuple:
+def as_dense(request) -> tuple[str, ...]:
     return request.param
 
 
@@ -112,7 +112,7 @@ def test_read_write_X(
     ],
     backed_mode: Literal["r+", "r", False],
     *,
-    as_dense: tuple[str] | tuple,
+    as_dense: tuple[str, ...],
 ):
     orig_pth = tmp_path / "orig.h5ad"
     backed_pth = tmp_path / "backed.h5ad"
@@ -353,8 +353,8 @@ def test_backed_modification_sparse(
 ):
     assert isinstance(adata.X, np.ndarray)
     adata.X[:, 1] = 0  # Make it a little sparse
-    adata.X = sparse_format(adata.X)
-    orig = adata.X.copy()
+    orig = sparse_format(adata.X)
+    adata.X = orig.copy()
     assert not adata.isbacked
 
     adata.write(backing_h5ad)
