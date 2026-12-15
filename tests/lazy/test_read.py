@@ -225,6 +225,7 @@ def test_set_dim_df_no_columns(
 ) -> None:
     """Assigning a frame without columns works and doesn’t warn (#2802)."""
     adata = AnnData(np.ones((2, 3)))
+    df: pd.DataFrame | XDataset | Dataset2D
     match kind:
         case "pandas":
             df = pd.DataFrame(index=getattr(adata, f"{attr}_names"))
@@ -234,8 +235,9 @@ def test_set_dim_df_no_columns(
             )
         case "lazy":
             adata.write_zarr(store := MemoryStore())
-            df = read_elem_lazy(zarr.open_group(store)[attr])
-            assert isinstance(df, Dataset2D)
+            elem = read_elem_lazy(zarr.open_group(store)[attr])
+            assert isinstance(elem, Dataset2D)
+            df = elem
     setattr(adata, attr, df)
     assert getattr(adata, attr).columns.empty
 
