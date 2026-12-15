@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import importlib
 import sys
 import types
 from contextlib import AbstractContextManager, nullcontext
+from importlib.machinery import ModuleSpec
 from importlib.metadata import version
 from typing import TYPE_CHECKING
 
@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 import zarr
 from packaging.version import Version
+from zarr.storage import MemoryStore
 
 import anndata as ad
 from anndata._io.specs.registry import IORegistryError, to_writeable
@@ -188,7 +189,7 @@ has_fused = Version(version("zarr")) >= Version("3.3")
         ),
         # zarrs cannot handle memory stores, so it falls back to zarr-python
         pytest.param(
-            lambda x: zarr.create_group(zarr.storage.MemoryStore()),
+            lambda x: zarr.create_group(MemoryStore()),
             False,
             False,
             "Fused" if has_fused else "Batched",
@@ -207,7 +208,7 @@ def test_zarr_context(
 ):
     if use_zarrs:
         fake_module = types.ModuleType("zarrs")
-        fake_module.__spec__ = importlib.machinery.ModuleSpec("zarrs", loader=None)
+        fake_module.__spec__ = ModuleSpec("zarrs", loader=None)
 
         monkeypatch.setitem(sys.modules, "zarrs", fake_module)
     outer_ctx = (

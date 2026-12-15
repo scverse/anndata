@@ -23,7 +23,7 @@ from .._warnings import warn
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from contextlib import AbstractContextManager
-    from typing import Any, Self, TypeAlias, TypeGuard, TypeIs
+    from typing import Any, LiteralString, Self, TypeAlias, TypeGuard, TypeIs
 
     import zarr
     from numpy.typing import NDArray
@@ -90,7 +90,7 @@ class IndexManager:
             # (1, 0) is the default python interpreter key from __dlpack_device__ i.e., where numpy arrays live.
             # As of 2023 dlpack, it must be possible for a library to export to this, see: https://data-apis.org/array-api/latest/API_specification/generated/array_api.array.__dlpack__.html#array_api.array.__dlpack__
             # However, https://github.com/numpy/numpy/issues/20742 means we can't roundtrip jax arrays using dlpack so better to just let numpy do its thing in asarray.
-            self.add_array(np.asarray(self.get_default()))
+            self.add_array(np.asarray(self.get_default()))  # ty: ignore[invalid-argument-type]
         res = np.from_dlpack(self._manager[(1, 0)])
         return res.copy() if copy else res
 
@@ -121,13 +121,13 @@ class IndexManager:
             if existing_xp is xp:
                 return existing
             try:
-                return xp.from_dlpack(existing)  # type: ignore[return-value]  # https://github.com/data-apis/array-api-compat/issues/485
+                return xp.from_dlpack(existing)  # ty: ignore[invalid-explicit-return]  # https://github.com/data-apis/array-api-compat/issues/485
             except BufferError:
                 # Some old Array API implementations don’t support DLPack 1.0 (e.g. DLPACK_FLAG_BITMASK_READ_ONLY)
                 # E.g. https://github.com/jax-ml/jax/issues/40789
                 # See “Notes” at the end of https://data-apis.org/array-api/latest/API_specification/generated/array_api.array.__dlpack__.html
-                return xp.asarray(existing)  # type: ignore[arg-type, return-value]  # https://github.com/data-apis/array-api-compat/issues/485
-        self.add_array(xp.from_dlpack(src_arr, copy=True))  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+                return xp.asarray(existing)  # ty: ignore[invalid-argument-type, invalid-explicit-return]  # https://github.com/data-apis/array-api-compat/issues/485
+        self.add_array(xp.from_dlpack(src_arr, copy=True))  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         return self._manager[device]
 
 
@@ -178,7 +178,9 @@ else:
             return "mock zappy.base.ZappyArray"
 
 
-if TYPE_CHECKING or find_spec("dask"):
+if TYPE_CHECKING:
+    from dask.array.core import Array as DaskArray
+elif find_spec("dask"):
     from dask.array import Array as DaskArray
 else:
     DaskArray = type("Array", (), dict(__module__="dask.array"))
@@ -361,7 +363,7 @@ def _read_attr[V, T](
 
 def _dtype_fields(
     dtype: np.dtype,
-) -> Mapping[str, tuple[np.dtype, int] | tuple[np.dtype, int, Any]]:
+) -> Mapping[LiteralString, tuple[np.dtype, int] | tuple[np.dtype, int, Any]]:
     """The fields of a structured `dtype`."""
     if (fields := dtype.fields) is None:
         msg = f"Expected a structured dtype, got {dtype}"
@@ -377,7 +379,7 @@ def _from_fixed_length_strings(value: NDArray[np.void]) -> NDArray[np.void]:
     """
     new_dtype = []
     for dt in value.dtype.descr:
-        dt_list = list(dt)
+        dt_list: list[str | tuple[int, ...]] = list(dt)
         dt_type = dt[1]
         # could probably match better
         is_annotated = isinstance(dt_type, tuple)
@@ -491,7 +493,7 @@ def _clean_uns(adata: AnnData) -> None:
             # hack to maybe find the axis the categories were for
             if not np.all(codes < len(cats)):
                 continue
-            ann[name] = pd.Categorical.from_codes(codes, cats)
+            ann[name] = pd.Categorical.from_codes(codes, cats)  # ty: ignore[no-matching-overload]  # `cats` comes from `uns`, so it’s untyped
             k_to_delete.add(cats_name)
     for cats_name in k_to_delete:
         del adata.uns[cats_name]

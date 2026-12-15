@@ -281,7 +281,7 @@ def test_concat_data_subsetting(
     adata_remote: AnnData,
     adata_orig: AnnData,
     join: Join_T,
-    index: slice | NDArray[np.integer | np.bool_] | Literal["a"] | None,
+    index: slice | NDArray[np.integer] | NDArray[np.bool] | Literal["a"] | None,
 ):
     from anndata._core.xarray import Dataset2D
 

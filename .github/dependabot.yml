@@ -5,7 +5,6 @@ updates:
     schedule:
       interval: weekly
     labels:
-      - no milestone
       - skip-gpu-ci
     cooldown:
       default-days: 7
@@ -18,7 +17,6 @@ updates:
     schedule:
       interval: weekly
     labels:
-      - no milestone
       - skip-gpu-ci
     cooldown:
       default-days: 7

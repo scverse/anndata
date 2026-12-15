@@ -44,8 +44,8 @@ class AnnDataFileManager:
         else:
             self.filename = file_name
             self._filemode = file_mode
-            self._file = file_obj
-            if file_name and not self._file:
+            self._file = None
+            if file_name:
                 self.open()
 
     def __getstate__(self):

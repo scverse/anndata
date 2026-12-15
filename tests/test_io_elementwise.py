@@ -73,8 +73,8 @@ def store(
     try:
         yield store
     finally:
-        if diskfmt == "h5ad":
-            file.close()
+        if isinstance(store, h5py.Group):
+            store.file.close()
 
 
 sparse_formats = ["csr", "csc"]
@@ -223,7 +223,7 @@ def create_sparse_store[G: h5py.Group | zarr.Group](
         # Currently the info we add is: "what you wouldn't be able to figure out yourself"
         # but that's not really a solid rule.
         # pytest.param(bool, True, "bool", id="py_bool"),
-        # pytest.param(bool, np.bool_(False), "bool", id="np_bool"),
+        # pytest.param(bool, np.bool(False), "bool", id="np_bool"),
     ],
 )
 def test_io_spec(store: _GroupStorageType, value, encoding_type) -> None:
@@ -582,7 +582,7 @@ def bad_sparray(request: pytest.FixtureRequest):
         case "indices-data":
             m.indices = np.zeros(len(m.indices) * 2, dtype=m.indices.dtype)
         case "shape":
-            m._shape = (10**11, m.shape[1])  # type: ignore[attr-defined]
+            m._shape = (10**11, m.shape[1])  # ty: ignore[missing-attribute]  # scipy-stubs don’t declare the private `_shape`
         case _:
             pytest.fail(f"Unknown matrix type: {request.param}")
     return m
@@ -725,7 +725,7 @@ def test_write_indices_min(
     # The above tests should be enough to capture the desired equality checks so this is mostly for being extra sure.
     # See https://github.com/scipy/scipy/issues/23826
     if not (format == "csc" and num_minor_axis > np.iinfo(np.uint16).max + 1):
-        assert (result != X).nnz == 0
+        assert (result != X).nnz == 0  # ty: ignore[missing-union-attribute]  # `!=` on sparse matrices isn’t typed as returning a sparse matrix
 
 
 def test_io_spec_raw(store):
@@ -886,7 +886,7 @@ def test_override_specification() -> None:
         @registry.register_write(
             zarr.Group, ad.AnnData, IOSpec("some new type", "0.1.0")
         )
-        def _(store, key, adata):
+        def _(store, key, adata, *, _writer, dataset_kwargs):
             pass
 
 

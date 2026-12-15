@@ -75,7 +75,7 @@ def _copy_array(
         return a.copy()
     if isinstance(a, SupportsArrayApiBase):
         # the array API standard has no `.copy()`, e.g. `torch.Tensor` lacks it
-        return a.__array_namespace__().asarray(a, copy=True)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+        return a.__array_namespace__().asarray(a, copy=True)  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
     return a.copy()
 
 
@@ -596,7 +596,7 @@ class AlignedMappingProperty[A: AlignedActual, V: AlignedView, K: (str, str | No
         fake.__annotations__ = {"return": self.cls._actual_class | self.cls._view_class}
         property.__init__(self, fake)
 
-    def __set_name__(self, owner: AnnData, name: str) -> None:
+    def __set_name__(self, owner: type, name: str) -> None:
         self.name = name
 
     @overload
@@ -638,21 +638,26 @@ class AlignedMappingProperty[A: AlignedActual, V: AlignedView, K: (str, str | No
         if isinstance(obj, AnnData) and obj.is_view:  # only `AnnData` can be a view
             obj._init_as_actual(obj.copy())
         prev = getattr(obj, f"_{self.name}", None)
-        if issubclass(self.cls, LayersBase):
-            if None in value:
-                if value[None] is None:
-                    value = {k: v for k, v in value.items() if k is not None}
-            elif prev is not None and (x := prev.get(None)) is not None:
-                warn(
-                    "Assigning to `.layers` without a `None` key currently "
-                    "preserves `.X` (stored under the `None` key), but a "
-                    "future release may drop it. Include `.X` explicitly as "
-                    "`{None: adata.X, ...}` to keep it, or `{None: None, ...}` "
-                    "to drop it and silence this warning.",
-                    FutureWarning,
-                )
-                value = {**value, None: x}
-        setattr(obj, f"_{self.name}", value)
+        if not issubclass(self.cls, LayersBase):
+            setattr(obj, f"_{self.name}", value)
+            return
+
+        # only `layers` has `K = str | None`, and allows `{None: None}` to drop `.X`
+        layers: dict[str | None, AlignedArray | None] = dict(value)
+        if None in layers:
+            if layers[None] is None:
+                del layers[None]
+        elif prev is not None and (x := prev.get(None)) is not None:
+            warn(
+                "Assigning to `.layers` without a `None` key currently "
+                "preserves `.X` (stored under the `None` key), but a "
+                "future release may drop it. Include `.X` explicitly as "
+                "`{None: adata.X, ...}` to keep it, or `{None: None, ...}` "
+                "to drop it and silence this warning.",
+                FutureWarning,
+            )
+            layers[None] = x
+        setattr(obj, f"_{self.name}", layers)
 
     def __delete__(self, obj: AnnData) -> None:
         if issubclass(self.cls, LayersBase) and (

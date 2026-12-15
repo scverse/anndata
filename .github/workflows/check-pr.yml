@@ -5,37 +5,23 @@ on:
     branches:
       - main
     types:
-      # title changes
-      - edited
-      # milestone changes
-      - milestoned
-      - demilestoned
-      # label changes for “no milestone”
-      - labeled
-      - unlabeled
       # initial check
       - opened
-      - edited
       - reopened
+      # title or body changes
+      - edited
       # code change (e.g. this workflow)
       - synchronize
 
-env:
-  LABELS: ${{ join(github.event.pull_request.labels.*.name, '|') }}
-
 jobs:
-  # This job verifies that the milestone is present or not necessary
-  # and determines if “check-relnotes” needs to be run.
-  check-milestone:
+  # This job verifies the PR title and determines if “check-relnotes” needs to be run.
+  # Backporting is handled by backport.yml.
+  check-title:
     permissions:
       pull-requests: read
-    name: "Triage: Check PR title, milestone, and labels"
+    name: "Triage: Check PR title"
     runs-on: ubuntu-latest
     steps:
-      - name: Check if a milestone is necessary and exists
-        uses: flying-sheep/check@v1.0.5
-        with:
-          success: ${{ github.event.pull_request.user.login == 'pre-commit-ci[bot]' || github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.milestone != null || contains(env.LABELS, 'no milestone') }}
       - name: Check if release notes are necessary
         uses: kaisugi/action-regex-match@v1.0.2
         id: checked-relnotes
@@ -56,8 +42,8 @@ jobs:
     permissions: {}
     name: Check for release notes
     runs-on: ubuntu-latest
-    needs: check-milestone
-    if: github.event.pull_request.user.login != 'pre-commit-ci[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' && needs.check-milestone.outputs.no-relnotes-reason == '' && !contains(fromJSON('["style","refactor","test","build","ci","docs"]'), needs.check-milestone.outputs.type)
+    needs: check-title
+    if: github.event.pull_request.user.login != 'pre-commit-ci[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' && needs.check-title.outputs.no-relnotes-reason == '' && !contains(fromJSON('["style","refactor","test","build","ci","docs"]'), needs.check-title.outputs.type)
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -67,7 +53,7 @@ jobs:
         id: changes
         with:
           filters: | # this is intentionally a string
-            relnotes: 'docs/release-notes/${{ github.event.pull_request.number }}.${{ (contains(github.event.pull_request.title, '!') && 'breaking') || needs.check-milestone.outputs.type }}.md'
+            relnotes: 'docs/release-notes/${{ github.event.pull_request.number }}.${{ (contains(github.event.pull_request.title, '!') && 'breaking') || needs.check-title.outputs.type }}.md'
       - name: Check if a relevant release fragment is added
         uses: flying-sheep/check@v1.0.5
         with:

@@ -501,7 +501,7 @@ def test_dask_chunks_and_shards_roundtrip(
         assert arr.chunks == expected_chunks
         assert getattr(arr, "shards", None) == expected_shards
     with as_group(store, mode="r") as g:
-        dask_array = cast("da.Array", ad.experimental.read_elem_lazy(g["X"]))
+        dask_array = cast("DaskArray", ad.experimental.read_elem_lazy(g["X"]))
         expected_dask_chunks = (
             expected_chunks if expected_shards is None else expected_shards
         )

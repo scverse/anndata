@@ -35,6 +35,7 @@ from anndata.compat import (
     CSMatrix,
     CupyArray,
     CupyCSCMatrix,
+    CupyCSMatrix,
     CupyCSRMatrix,
     CupySparseMatrix,
     DaskArray,
@@ -56,7 +57,7 @@ if TYPE_CHECKING:
     from zarr.abc.store import ByteRequest
     from zarr.core.buffer import Buffer, BufferPrototype
 
-    from anndata.compat import CupyCSMatrix, SparseArray, SparseMatrix
+    from anndata.compat import SparseArray, SparseMatrix
 
     from .._types import _ArrayStorageType
     from ..typing import Index1D
@@ -198,7 +199,7 @@ def gen_random_column(  # noqa: PLR0911
         return "string", array
     # if issubdtype(dtype, pd.DatetimeTZDtype):
     #    return "datetime", pd.to_datetime(np.random.randint(0, 1000, size=n))
-    if issubdtype(dtype, np.bool_):
+    if issubdtype(dtype, np.bool):
         return "bool", np.random.randint(0, 2, size=n, dtype=dtype)
 
     if not issubdtype(dtype, np.number):  # pragma: no cover
@@ -448,13 +449,13 @@ def gen_adata(  # noqa: PLR0913
     obsp = dict(
         array=xp.asarray(random_state.random((M, M))),
         sparse=sparse.random(M, M, format=sparse_fmt, random_state=random_state),
+        sparse_array=_gen_sparse_array((M, M), sparse_fmt, random_state),
     )
-    obsp["sparse_array"] = _gen_sparse_array((M, M), sparse_fmt, random_state)
     varp = dict(
         array=xp.asarray(random_state.random((N, N))),
         sparse=sparse.random(N, N, format=sparse_fmt, random_state=random_state),
+        sparse_array=_gen_sparse_array((N, N), sparse_fmt, random_state),
     )
-    varp["sparse_array"] = _gen_sparse_array((N, N), sparse_fmt, random_state)
     uns = dict(
         O_recarray=gen_vstr_recarray(N, 5),
         nested=dict(
@@ -485,7 +486,7 @@ def gen_adata(  # noqa: PLR0913
     return adata
 
 
-def array_bool_subset(index: pd.Index[str], min_size: int = 2) -> NDArray[np.bool_]:
+def array_bool_subset(index: pd.Index[str], min_size: int = 2) -> NDArray[np.bool]:
     b = np.zeros(len(index), dtype=bool)
     selected = np.random.choice(
         range(len(index)),
@@ -654,7 +655,7 @@ def assert_equal_array_api(
         # really force it on b
         b = xp.asarray(asarray(b))
         if exact:
-            assert xp.all(a == b)  # type: ignore[arg-type]  # https://github.com/data-apis/array-api-compat/issues/485
+            assert xp.all(a == b)  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         else:
             # `allclose` isn’t part of the array API standard, so compare on the host.
             # `equal_nan` is necessary for padding with NaN
@@ -717,18 +718,8 @@ def assert_equal_sparse(
     exact: bool = False,
     elem_name: str | None = None,
 ):
-    if (
-        exact
-        and sparse.issparse(b)
-        and hasattr(a, "indptr")
-        and hasattr(a, "indices")
-        and hasattr(b, "indptr")
-        and hasattr(b, "indices")
-    ):
-        assert a.indptr.dtype == b.indptr.dtype, f"{elem_name}: indptr dtype mismatch"
-        assert a.indices.dtype == b.indices.dtype, (
-            f"{elem_name}: indices dtype mismatch"
-        )
+    if exact:
+        _assert_equal_index_dtypes(a, b, elem_name=elem_name)
     a = asarray(a)
     assert_equal(b, a, exact=exact, elem_name=elem_name)
 
@@ -737,7 +728,17 @@ def assert_equal_sparse(
 def assert_equal_cupy_sparse(
     a: CupySparseMatrix, b: object, *, exact: bool = False, elem_name: str | None = None
 ):
+    if exact:
+        _assert_equal_index_dtypes(a, b, elem_name=elem_name)
     assert_equal(b, a.toarray(), exact=exact, elem_name=elem_name)
+
+
+def _assert_equal_index_dtypes(a: object, b: object, *, elem_name: str | None) -> None:
+    cs_types = (CSMatrix, CSArray, CupyCSMatrix)
+    if not (isinstance(a, cs_types) and isinstance(b, cs_types)):
+        return
+    assert a.indptr.dtype == b.indptr.dtype, f"{elem_name}: indptr dtype mismatch"
+    assert a.indices.dtype == b.indices.dtype, f"{elem_name}: indices dtype mismatch"
 
 
 @assert_equal.register(h5py.Dataset)

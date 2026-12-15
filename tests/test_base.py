@@ -167,12 +167,24 @@ def test_creation_error(src, src_arg, dim_msg, dim, dim_arg, msg: str | None):
         AnnData(**{src: src_arg, dim: dim_arg(dim)})
 
 
-def test_invalid_X() -> None:
-    with pytest.raises(
-        ValueError,
-        match=r"X needs to be of one of <class 'numpy.ndarray'>.*not <class 'str'>\.",
-    ):
-        AnnData("string is not a valid X")
+@pytest.mark.parametrize(
+    ("mk_x", "msg"),
+    [
+        pytest.param(
+            lambda: "string is not a valid X",
+            r"X needs to be of one of <class 'numpy.ndarray'>.*not <class 'str'>\.",
+            id="str",
+        ),
+        pytest.param(
+            lambda: pytest.importorskip("xarray").Dataset(),
+            r"X needs to be an array, not a dataset",
+            id="xr_dataset",
+        ),
+    ],
+)
+def test_invalid_X(mk_x: Callable[[], object], msg: str) -> None:
+    with pytest.raises(ValueError, match=msg):
+        AnnData(mk_x())
 
 
 def test_create_with_dfs() -> None:
@@ -576,8 +588,8 @@ def test_slicing_pd(cls: Callable[[pd.Series], Index1D]):
     )
     df = pd.DataFrame(dict(a=["1", "2", "2"]))
     df1 = pd.DataFrame(dict(b=["1", "2"]))
-    assert adata[cls(df["a"]) == "2"].X.tolist() == [[3, 4], [5, 6]]  # type: ignore[union-attr]
-    assert adata[:, cls(df1["b"]) == "2"].X.tolist() == [[2], [4], [6]]  # type: ignore[union-attr]
+    assert adata[cls(df["a"]) == "2"].X.tolist() == [[3, 4], [5, 6]]  # ty: ignore[missing-union-attribute]  # `X` can be any `AlignedArray`
+    assert adata[:, cls(df1["b"]) == "2"].X.tolist() == [[2], [4], [6]]  # ty: ignore[missing-union-attribute]  # see above
 
 
 def test_strings_to_categoricals() -> None:
@@ -703,7 +715,7 @@ def test_rename_categories() -> None:
 
     new_categories = ["c", "d"]
     with pytest.warns(FutureWarning, match=r"cat\.rename_categories"):
-        adata.rename_categories("cat_anno", new_categories)
+        adata.rename_categories("cat_anno", new_categories)  # ty: ignore[deprecated]
 
     assert list(adata.obs["cat_anno"].cat.categories) == new_categories
     assert list(adata.uns["tool"]["cat_array"].dtype.names) == new_categories
@@ -751,16 +763,20 @@ def test_convenience(subtests: pytest.Subtests) -> None:
 
     assert adata.raw is not None
     with subtests.test("obs_vector"):
-        assert np.allclose(asarray(adata.obs_vector("b")), np.array([1.0, 2.5]))
+        assert np.allclose(asarray(adata.obs_vector("b")), np.array([1.0, 2.5]))  # ty: ignore[deprecated]
         assert np.allclose(asarray(adata.raw.obs_vector("c")), np.array([3, 6]))
-        assert np.all(adata.obs_vector("anno1") == np.array(["c1", "c2"]))
+        assert np.all(adata.obs_vector("anno1") == np.array(["c1", "c2"]))  # ty: ignore[deprecated]
     with subtests.test("var_vector"):
-        assert np.allclose(asarray(adata.var_vector("s1")), np.array([0, 1.0, 1.5]))
+        assert np.allclose(asarray(adata.var_vector("s1")), np.array([0, 1.0, 1.5]))  # ty: ignore[deprecated]
         assert np.allclose(asarray(adata.raw.var_vector("s2")), np.array([0, 5, 6]))
 
     for obs_k, layer in product(["a", "b", "c", "anno1"], [None, "x2"]):
         assert_same_op_result(
-            adata, adata_dense, AnnData.obs_vector, obs_k, layer=layer
+            adata,
+            adata_dense,
+            AnnData.obs_vector,  # ty: ignore[deprecated]
+            obs_k,
+            layer=layer,
         )
     for obs_k in ["a", "b", "c"]:
         assert_same_op_result(
@@ -768,7 +784,11 @@ def test_convenience(subtests: pytest.Subtests) -> None:
         )
     for var_k, layer in product(["s1", "s2", "anno2"], [None, "x2"]):
         assert_same_op_result(
-            adata, adata_dense, AnnData.var_vector, var_k, layer=layer
+            adata,
+            adata_dense,
+            AnnData.var_vector,  # ty: ignore[deprecated]
+            var_k,
+            layer=layer,
         )
     for var_k in ["s1", "s2", "anno2"]:
         assert_same_op_result(
@@ -903,7 +923,7 @@ def test_create_adata_from_single_axis_elem(
     )
     kwargs: dict[str, Any] = {f"{axis}{elem_type}": d}
     in_memory = AnnData(**kwargs)
-    assert in_memory.shape == (10, 0) if axis == "obs" else (0, 10)
+    assert in_memory.shape == ((10, 0) if axis == "obs" else (0, 10))
     in_memory.write_h5ad(tmp_path / "adata.h5ad")
     from_disk = ad.read_h5ad(tmp_path / "adata.h5ad")
     assert_equal(from_disk, in_memory)
@@ -928,7 +948,10 @@ def test_transpose_errors_with_backed_arrays(
     else:
         raw_array = elem
 
-    adata = AnnData(**({"X": raw_array} if in_x else {"layers": {"test": raw_array}}))
+    kwargs: dict[str, Any] = (
+        {"X": raw_array} if in_x else {"layers": {"test": raw_array}}
+    )
+    adata = AnnData(**kwargs)
 
     with pytest.raises(ValueError, match=r"Cannot transpose anndata object"):
         adata.transpose()
@@ -938,7 +961,7 @@ def test_transpose_errors_with_backed_arrays(
 
 
 def test_protocol_compatibility(adata: AnnData) -> None:
-    # annotated assignments are checked by mypy, the asserts at runtime
+    # annotated assignments are checked by ty, the asserts at runtime
     a: AnnDataLike = adata
     assert isinstance(a, AnnDataLike)
     m: AnnDataLikeMetadataOnly = adata
