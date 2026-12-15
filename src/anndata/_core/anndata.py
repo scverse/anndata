@@ -17,7 +17,6 @@ import h5py
 import numpy as np
 import pandas as pd
 import zarr
-from array_api_compat import array_namespace, is_array_api_obj, is_writeable_array  # ty:ignore[missing-module-member]
 from natsort import natsorted
 from pandas.api.types import infer_dtype
 from scverse_misc import Deprecation, deprecated
@@ -1097,20 +1096,21 @@ class AnnData:  # noqa: PLW1641
 
     @property
     def parent_indices(self) -> tuple[_Index1DNormBase, _Index1DNormBase] | None:
-        """If object is a view, its indices relative to its parent. `None` otherwise."""
+        """If object is a view, its indices relative to its parent. `None` otherwise.
+
+        Do not modify the return values! In the interest of performance, these are references
+        to the same objects used by the view, modifying them will change where the view is
+        pointing to.
+        """
         if self.parent is None:
             return None
 
         def get_idx(idx):
             if isinstance(idx, IndexManager):
                 idx = idx.get_default()
-            if (flags := getattr(idx, "flags", None)) is not None and hasattr(
-                flags, "writeable"
-            ):
-                flags.writeable = False
-            elif is_array_api_obj(idx) and is_writeable_array(idx):
-                xp = array_namespace(idx)
-                idx = xp.asarray(idx, copy=True)
+            if isinstance(idx, np.ndarray):
+                idx = idx.view()
+                idx.flags.writeable = False
             return idx
 
         return tuple(get_idx(i) for i in (self._oidx, self._vidx))
