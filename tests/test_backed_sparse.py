@@ -82,7 +82,10 @@ def ondisk_equivalent_adata(
 
     write = lambda x, pth, **kwargs: getattr(x, f"write_{diskfmt}")(pth, **kwargs)
 
-    csr_mem = ad.AnnData(X=sparse.random(M, N, format="csr", density=0.1))
+    # not float64, so dtype bugs aren’t hidden by numpy’s default
+    csr_mem = ad.AnnData(
+        X=sparse.random(M, N, format="csr", density=0.1, dtype=np.float32)
+    )
     assert isinstance(csr_mem.X, sparse.csr_matrix)
     csc_mem = ad.AnnData(X=csr_mem.X.tocsc())
     dense_mem = ad.AnnData(X=csr_mem.X.toarray())
@@ -123,19 +126,30 @@ def ondisk_equivalent_adata(
 
 
 @pytest.mark.parametrize(
-    "empty_mask", [[], np.zeros(M, dtype=bool)], ids=["empty_list", "empty_bool_mask"]
+    "idx",
+    [[], np.zeros(M, dtype=bool), [0, 1, 2], [2, 0, 2]],
+    ids=["empty_list", "empty_bool_mask", "list", "repeated_list"],
 )
-def test_empty_backed_indexing(
+def test_backed_indexing_major_axis(
+    mocker: MockerFixture,
     ondisk_equivalent_adata: tuple[AnnData, AnnData, AnnData, AnnData],
-    empty_mask,
+    idx: list[int] | NDArray[np.bool],
 ):
+    """Indexing along the major axis stays out-of-core (gh-2736)."""
     csr_mem, csr_disk, csc_disk, _ = ondisk_equivalent_adata
     assert isinstance(csr_mem.X, CSMatrix)
     assert isinstance(csr_disk.X, CSRDataset)
     assert isinstance(csc_disk.X, CSCDataset)
+    spy = mocker.spy(BaseCompressedSparseDataset, "to_memory")
 
-    assert_equal(csr_mem.X[empty_mask], csr_disk.X[empty_mask])
-    assert_equal(csr_mem.X[:, empty_mask], csc_disk.X[:, empty_mask])
+    for mem, disk in [
+        (csr_mem.X[idx], csr_disk.X[idx]),
+        (csr_mem.X[:, idx], csc_disk.X[:, idx]),
+    ]:
+        assert isinstance(disk, CSMatrix | CSArray)
+        assert_equal(mem, disk)
+        assert mem.dtype == disk.dtype
+    assert spy.call_count == 0
 
     # The following do not work because of https://github.com/scipy/scipy/issues/19919
     # Our implementation returns a (0,0) sized matrix but scipy does (1,0).
@@ -162,44 +176,6 @@ def test_backed_indexing(
     assert_equal(csr_mem[obs_idx, :].X, dense_disk[obs_idx, :].X)
     assert_equal(csr_mem[obs_idx].X, csr_disk[obs_idx].X)
     assert_equal(csr_mem[:, var_idx].X, dense_disk[:, var_idx].X)
-
-
-def test_backed_indexing_with_list_uses_out_of_core(
-    mocker: MockerFixture,
-    ondisk_equivalent_adata: tuple[AnnData, AnnData, AnnData, AnnData],
-):
-    """A list indexer must not materialize the whole matrix (gh-2736)."""
-    _, csr_disk, _, _ = ondisk_equivalent_adata
-    assert isinstance(csr_disk.X, CSRDataset)
-
-    spy = mocker.spy(BaseCompressedSparseDataset, "to_memory")
-    lst = [0, 1, 2]
-    assert_equal(csr_disk.X[lst], csr_disk.X[np.asarray(lst)])
-    assert spy.call_count == 0
-
-    # The symmetric case: a list indexer on the major axis of a CSC dataset.
-    _, _, csc_disk, _ = ondisk_equivalent_adata
-    csc = cast("CSCDataset", csc_disk.X)
-    cols = [0, 1, 2]
-    assert_equal(csc[:, cols], csc[:, np.asarray(cols)])
-    assert spy.call_count == 0
-
-
-def test_backed_indexing_with_repeated_list_index(
-    mocker: MockerFixture,
-    ondisk_equivalent_adata: tuple[AnnData, AnnData, AnnData, AnnData],
-):
-    """Repeated entries in a list indexer keep order and stay out-of-core (gh-2736)."""
-    _, csr_disk, csc_disk, _ = ondisk_equivalent_adata
-    spy = mocker.spy(BaseCompressedSparseDataset, "to_memory")
-
-    rows = [2, 0, 2]
-    assert_equal(csr_disk.X[rows], csr_disk.X[np.asarray(rows)])
-    assert spy.call_count == 0
-
-    cols = [2, 0, 2]
-    assert_equal(csc_disk.X[:, cols], csc_disk.X[:, np.asarray(cols)])
-    assert spy.call_count == 0
 
 
 def test_backed_ellipsis_indexing(
