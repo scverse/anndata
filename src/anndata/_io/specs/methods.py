@@ -1493,13 +1493,11 @@ _REGISTRY.register_read(zarr.Group, IOSpec("nullable-boolean", "0.1.0"))(
 )
 
 
-@_REGISTRY.register_read(h5py.Group, IOSpec("nullable-string-array", "0.1.0"))
-@_REGISTRY.register_read(zarr.Group, IOSpec("nullable-string-array", "0.1.0"))
-def _read_nullable_string(
-    elem: _GroupStorageType, *, _reader: Reader
+def _build_nullable_string(
+    elem: _GroupStorageType,
+    values: NDArray[Any],
+    mask: NDArray[np.bool],
 ) -> pd.api.extensions.ExtensionArray:
-    values = _reader.read_elem(elem["values"])
-    mask = _reader.read_elem(elem["mask"])
     dtype = pd.StringDtype(
         na_value=np.nan
         if _read_attr(elem.attrs, "na-value", default="NA") == "NaN"
@@ -1512,6 +1510,34 @@ def _read_nullable_string(
     )
     arr[mask] = pd.NA
     return arr
+
+
+@_REGISTRY.register_read(h5py.Group, IOSpec("nullable-string-array", "0.1.0"))
+@_REGISTRY.register_read(zarr.Group, IOSpec("nullable-string-array", "0.1.0"))
+def _read_nullable_string(
+    elem: _GroupStorageType, *, _reader: Reader
+) -> pd.api.extensions.ExtensionArray:
+    return _build_nullable_string(
+        elem,
+        _reader.read_elem(elem["values"]),
+        _reader.read_elem(elem["mask"]),
+    )
+
+
+@_REGISTRY.register_read_partial(h5py.Group, IOSpec("nullable-string-array", "0.1.0"))
+@_REGISTRY.register_read_partial(zarr.Group, IOSpec("nullable-string-array", "0.1.0"))
+def read_partial_nullable_string(
+    elem: _GroupStorageType,
+    *,
+    items=None,
+    indices=(slice(None),),
+) -> pd.api.extensions.ExtensionArray:
+    del items  # unused for 1D nullable arrays; kept for read_partial registry signature
+    return _build_nullable_string(
+        elem,
+        read_elem_partial(elem["values"], indices=indices),
+        read_elem_partial(elem["mask"], indices=indices),
+    )
 
 
 ###########
