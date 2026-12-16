@@ -103,7 +103,8 @@ def test_sparse_to_dense_errors(tmp_path):
         adata.write_h5ad(tmp_path / "failure.h5ad", as_dense=("layers/like_X",))
 
 
-def test_dense_to_sparse_memory(tmp_path, spmtx_format, to_convert):
+@pytest.mark.parametrize("chunk_size", [6000, 17])
+def test_dense_to_sparse_memory(tmp_path, spmtx_format, to_convert, chunk_size):
     dense_path = tmp_path / "dense.h5ad"
     orig = gen_adata((50, 50), np.array, **GEN_ADATA_NO_XARRAY_ARGS)
     orig.raw = orig.copy()
@@ -111,7 +112,12 @@ def test_dense_to_sparse_memory(tmp_path, spmtx_format, to_convert):
     assert not isinstance(orig.X, CSMatrix)
     assert not isinstance(orig.raw.X, CSMatrix)
 
-    curr = ad.read_h5ad(dense_path, as_sparse=to_convert, as_sparse_fmt=spmtx_format)
+    curr = ad.read_h5ad(
+        dense_path,
+        as_sparse=to_convert,
+        as_sparse_fmt=spmtx_format,
+        chunk_size=chunk_size,
+    )
 
     if "X" in to_convert:
         assert isinstance(curr.X, spmtx_format)
