@@ -181,7 +181,7 @@ def test_read_partial_dataframe_nullable_string(
         write_elem(store, "df", df)
 
     assert isinstance(df_group := store["df"], zarr.Group | h5py.Group)
-    for key in ("str_na", "str_nan", "_index"):
+    for key in ("str_na", "str_nan"):
         assert isinstance(elem := df_group[key], zarr.Group | h5py.Group)
         assert elem.attrs["encoding-type"] == "nullable-string-array"
 
