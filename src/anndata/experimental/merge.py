@@ -280,11 +280,22 @@ def write_concat_sparse(  # noqa: PLR0917
     fill_value
         The fill value to use for missing elements. Defaults to None.
     """
+    # Include dtype changes from reindexing without reading the input data.
+    dtypes = []
+    for ds, ri in zip(datasets, reindexers, strict=False):
+        if ri.no_change:
+            dtypes.append(ds.dtype)
+            continue
+        shape = (0, ds.shape[1]) if axis == 0 else (ds.shape[0], 0)
+        empty = (csr_matrix, csc_matrix)[axis](shape, dtype=ds.dtype)
+        dtypes.append(ri(empty, axis=_other_axis(axis), fill_value=fill_value).dtype)
+    dtype = np.result_type(*dtypes)
+
     elems = _gen_slice_to_append(
         datasets, reindexers, max_loaded_elems, axis, fill_value
     )
     number_non_zero = sum(d.group["indices"].shape[0] for d in datasets)
-    init_elem = next(elems)
+    init_elem = next(elems).astype(dtype, copy=False)
     indptr_dtype = "int64" if number_non_zero >= np.iinfo(np.int32).max else "int32"
     write_elem(
         output_group,
@@ -295,7 +306,8 @@ def write_concat_sparse(  # noqa: PLR0917
     del init_elem
     out_dataset: BaseCompressedSparseDataset = read_as_backed(output_group[output_path])
     for temp_elem in elems:
-        out_dataset.append(temp_elem)
+        # HDF5 cannot directly append real values to a complex dataset.
+        out_dataset.append(temp_elem.astype(dtype, copy=False))
         del temp_elem
 
 

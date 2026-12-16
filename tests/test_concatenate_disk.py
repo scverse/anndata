@@ -135,6 +135,173 @@ def get_array_type(array_type, axis):
     raise NotImplementedError(msg)
 
 
+def assert_sparse_concat_dtype(
+    adatas, tmp_path, file_format, max_loaded_elems, *, axis, **kwargs
+):
+    if axis == 1:
+        adatas = [a.T for a in adatas]
+    expected = concat(adatas, axis=axis, **kwargs)
+    out = assert_eq_concat_on_disk(
+        adatas, tmp_path, file_format, max_loaded_elems, axis=axis, **kwargs
+    )
+    with as_group(out, mode="r") as group:
+        actual = read_elem(group)
+    for actual_array, expected_array in [
+        (actual.X, expected.X),
+        (actual.layers["counts"], expected.layers["counts"]),
+    ]:
+        assert actual_array.dtype == expected_array.dtype
+        np.testing.assert_array_equal(actual_array.toarray(), expected_array.toarray())
+
+
+@pytest.mark.parametrize(
+    ("first_dtype", "second_dtype", "scale"),
+    [
+        (np.int8, np.int32, 300),
+        (np.int32, np.float64, 0.5),
+        (np.float32, np.complex64, 1 + 2j),
+    ],
+    ids=["wide-integers", "fractional", "complex"],
+)
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reverse"])
+def test_concat_sparse_dtypes(
+    tmp_path,
+    file_format,
+    max_loaded_elems,
+    axis,
+    first_dtype,
+    second_dtype,
+    scale,
+    reverse,
+):
+    adatas = []
+    for i, (dtype, factor) in enumerate([(first_dtype, 1), (second_dtype, scale)]):
+        x = sparse.csr_matrix(
+            [[0, 1, -1], [2, 0, -2], [3, -3, 0], [4, 0, -4]], dtype=dtype
+        )
+        x.data *= factor
+        adatas.append(
+            AnnData(
+                x,
+                obs=pd.DataFrame(index=[f"{i}-{j}" for j in range(x.shape[0])]),
+                layers={"counts": x * 3},
+            )
+        )
+    if reverse:
+        adatas.reverse()
+    # An unused fill value should not promote integer inputs to floating point.
+    assert_sparse_concat_dtype(
+        adatas, tmp_path, file_format, max_loaded_elems, axis=axis, fill_value=np.nan
+    )
+
+
+@pytest.mark.parametrize(
+    "second_names", [["c", "b", "a"], ["b", "c", "d"]], ids=["reorder", "inner"]
+)
+def test_concat_sparse_unused_fill_dtype(tmp_path, file_format, axis, second_names):
+    adatas = []
+    for i, (names, dtype) in enumerate([
+        (["a", "b", "c"], np.int8),
+        (second_names, np.int32),
+    ]):
+        x = sparse.csr_matrix([[1, 2, 3]], dtype=dtype)
+        if i:
+            x *= 100
+        adatas.append(
+            AnnData(
+                x,
+                obs=pd.DataFrame(index=[str(i)]),
+                var=pd.DataFrame(index=names),
+                layers={"counts": x * 3},
+            )
+        )
+    assert_sparse_concat_dtype(
+        adatas,
+        tmp_path,
+        file_format,
+        1_000_000,
+        axis=axis,
+        join="inner",
+        fill_value=np.nan,
+    )
+
+
+@pytest.mark.parametrize("fill_value", [0.5, np.nan], ids=["fractional", "nan"])
+def test_concat_sparse_fill_dtype(
+    tmp_path, file_format, max_loaded_elems, axis, fill_value
+):
+    adatas = []
+    for i, (values, names) in enumerate([
+        ([[1, 0, 2], [0, 3, 0], [4, 0, 5], [0, 6, 0]], ["a", "b", "c"]),
+        ([[7, 0], [0, 8], [9, 0], [0, 10], [11, 0]], ["c", "a"]),
+    ]):
+        x = sparse.csr_matrix(values, dtype=np.int32)
+        adatas.append(
+            AnnData(
+                x,
+                obs=pd.DataFrame(index=[f"{i}-{j}" for j in range(x.shape[0])]),
+                var=pd.DataFrame(index=names),
+                layers={"counts": x * 3},
+            )
+        )
+    # The first input covers the union; only the later input needs filling.
+    assert_sparse_concat_dtype(
+        adatas,
+        tmp_path,
+        file_format,
+        max_loaded_elems,
+        axis=axis,
+        join="outer",
+        fill_value=fill_value,
+    )
+
+
+@pytest.mark.parametrize(
+    ("first_shape", "second_shape", "fill_value"),
+    [
+        ((0, 3), (4, 3), None),
+        ((4, 0), (4, 3), np.nan),
+        ((4, 3), (4, 0), np.nan),
+        ((4, 3), (4, 0), None),
+        ((4, 0), (4, 0), None),
+    ],
+    ids=[
+        "empty-first",
+        "zero-width-first",
+        "zero-width-second",
+        "zero-width-default-fill",
+        "zero-width-both",
+    ],
+)
+def test_concat_sparse_empty_dtypes(
+    tmp_path, file_format, axis, first_shape, second_shape, fill_value
+):
+    adatas = []
+    for i, (shape, dtype, value) in enumerate([
+        (first_shape, np.int8, 1),
+        (second_shape, np.int32, 300),
+    ]):
+        x = sparse.csr_matrix(np.full(shape, value, dtype=dtype))
+        adatas.append(
+            AnnData(
+                x,
+                obs=pd.DataFrame(
+                    index=pd.Index([f"{i}-{j}" for j in range(shape[0])], dtype="str")
+                ),
+                layers={"counts": x * 3},
+            )
+        )
+    assert_sparse_concat_dtype(
+        adatas,
+        tmp_path,
+        file_format,
+        5,
+        axis=axis,
+        join="outer",
+        fill_value=fill_value,
+    )
+
+
 @pytest.mark.parametrize("reindex", [True, False], ids=["reindex", "no_reindex"])
 @pytest.mark.filterwarnings("ignore:Misaligned chunks detected")
 def test_anndatas(
