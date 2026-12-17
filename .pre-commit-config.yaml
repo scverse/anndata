@@ -13,7 +13,7 @@ repos:
         exclude: ^(\.cruft|ty-baseline)\.json$ # generated with their own indentation - files never to be modified manually.
         groups: [format]
   - repo: https://github.com/jolars/panache-pre-commit
-    rev: v3.20.0
+    rev: v3.20.1
     hooks:
       - id: panache-format
         groups: [format]
