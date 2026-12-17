@@ -432,8 +432,7 @@ def read_dense_as_sparse(
 def read_dense_as_csr(dataset: h5py.Dataset, axis_chunk: int = 6000):
     sub_matrices = []
     for idx in idx_chunks_along_axis(dataset.shape, 0, axis_chunk):
-        dense_chunk = dataset[idx]
-        sub_matrix = sparse.csr_matrix(dense_chunk)
+        sub_matrix = sparse.csr_matrix(dataset[idx])
         sub_matrices.append(sub_matrix)
     return sparse.vstack(sub_matrices, format="csr")
 
