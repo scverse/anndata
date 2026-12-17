@@ -447,6 +447,11 @@ class Dataset2D(Mapping[Hashable, "XDataArray | Dataset2D"]):
             if pd.api.types.is_extension_array_dtype(data.dtype)
         }
         el = self.ds.drop_vars(extension_arrays.keys())
+        # numpy's `StringDType` (pandas>=3 strings) can't be promoted with the NaN fill value
+        string_cols = [
+            col for col, data in el.data_vars.items() if data.dtype.kind == "T"
+        ]
+        el = el.assign({col: el[col].astype(object) for col in string_cols})
         el = el.reindex({index_dim: index}, method=None, fill_value=fill_value)
         for col, data in extension_arrays.items():
             el[col] = XDataArray.from_series(
