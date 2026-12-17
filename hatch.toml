@@ -11,15 +11,38 @@ scripts.clean = "git clean -fdX -- {args:docs}"
 
 [envs.towncrier]
 scripts.create = "towncrier create {args}"
-scripts.build = "python3 ci/scripts/towncrier_automation.py {args}"
 scripts.clean = "git restore --source=HEAD --staged --worktree -- docs/release-notes"
 
-[envs.hatch-test]
+[envs.hatch-check-code]
+dependencies = [ "prek" ]
+scripts.lint-check = "echo 'try `hatch check code --fix`'; false"
+scripts.lint-fix = "prek run -a --no-group=format --no-group=typing"
+
+[envs.hatch-check-fmt]
+dependencies = [ "prek" ]
+scripts.format-check = "echo 'try `hatch check fmt --fix`'; false"
+scripts.format-fix = "prek run -a --group=format"
+
+[envs.hatch-check-types]
 python = "3.14"
+dependencies = [ "ty>=1.3", "vcs-versioning" ]  # vcs-versioning: for ci/scripts/towncrier_automation.py
+dependency-groups = [ "test", "doc", "typing" ]
+scripts.check = "ty check {args}"
+
+[envs.hatch-test]
+python = "3.15"
 default-args = [  ]
 dependency-groups = [ "dev", "test-min" ]
 extra-dependencies = [ "ipykernel" ]
 env-vars.UV_CONSTRAINT = "ci/constraints.txt"
+# TODO: remove this once h5py has cp315 wheels on PyPI
+# h5py 3.16.0 abi3 wheels (only linux x86_64), PyPI for everything else
+env-vars.UV_INDEX = "https://scverse.org/h5py-abi3-index/simple/"
+env-vars.UV_INDEX_STRATEGY = "unsafe-best-match"
+# GPU CI (TODO: drop the `python` override once cupy has cp315 wheels)
+overrides.env.ANNDATA_GPU_CI.python = "3.14"
+overrides.env.ANNDATA_GPU_CI.features = [ "cu13" ]
+overrides.env.ANNDATA_GPU_CI.dependency-groups = [ "test-jax" ]
 overrides.matrix.deps.env-vars = [
     { if = [ "pre" ], key = "UV_PRERELEASE", value = "allow" },
     { if = [ "pre" ], key = "UV_CONSTRAINT", value = "ci/pre-deps.txt" },
@@ -34,10 +57,9 @@ overrides.matrix.deps.pre-install-commands = [
     { if = [
         "pre",
     ], value = "echo 'xarray @ git+https://github.com/pydata/xarray.git\nzarr @ git+https://github.com/zarr-developers/zarr-python.git' > ci/pre-deps.txt" },
-
 ]
 overrides.matrix.deps.python = [
-    { if = [ "min" ], value = "3.12" },
+    { if = [ "min" ], value = "3.13" },
 ]
 overrides.matrix.deps.dependency-groups = [
     { if = [ "stable", "pre" ], value = "test" },

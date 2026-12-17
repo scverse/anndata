@@ -46,7 +46,7 @@ class SparseCSRContiguousSlice:
         "use_dask",
     )
 
-    def setup_cache(self):
+    def setup_cache(self) -> None:
         X = sparse.random(
             10_000,
             10_000,
@@ -59,6 +59,8 @@ class SparseCSRContiguousSlice:
 
     def setup(self, index: str, use_dask: bool):  # noqa: FBT001
         g = zarr.open(self.filepath)
+        assert isinstance(g, zarr.Group), g
+        assert isinstance(g["X"], zarr.Group), g["X"]
         self.x = read_elem_lazy(g["X"]) if use_dask else sparse_dataset(g["X"])
         self.adata = AnnData(self.x)
         self.index = self._indexers[index]
@@ -90,7 +92,7 @@ class SparseCSRDaskConcat:
     params = (["inner", "outer"], [0, -1])
     param_names = ("join", "fill_value")
 
-    def setup_cache(self):
+    def setup_cache(self) -> None:
         X = sparse.random(
             10_000,
             10_000,
@@ -138,7 +140,7 @@ class SparseCSRDaskConcat:
 class SparseCSRDask:
     filepath = "data.zarr"
 
-    def setup_cache(self):
+    def setup_cache(self) -> None:
         X = sparse.random(
             10_000,
             10_000,

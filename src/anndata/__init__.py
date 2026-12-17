@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from typing import Any
-
 from ._core.anndata import AnnData
 from ._core.extensions import register_anndata_namespace
 from ._core.merge import concat
@@ -18,7 +13,9 @@ from ._warnings import (
     OldFormatWarning,
     WriteWarning,
 )
+from ._write_compat import WriteCompat, WriteFeatures
 from .io import read_h5ad, read_zarr
+from .types import WriteCompatStr
 from .utils import module_get_attr_redirect, warn
 
 # Submodules need to be imported last
@@ -33,6 +30,9 @@ __all__ = [
     "ImplicitModificationWarning",
     "OldFormatWarning",
     "Raw",
+    "WriteCompat",
+    "WriteCompatStr",
+    "WriteFeatures",
     "WriteWarning",
     "abc",
     "acc",
@@ -48,7 +48,6 @@ __all__ = [
 ]
 
 _DEPRECATED_IO = (
-    "read_loom",
     "read_hdf",
     "read_excel",
     "read_umi_tools",
@@ -59,7 +58,7 @@ _DEPRECATED_IO = (
 _DEPRECATED = {method: f"io.{method}" for method in _DEPRECATED_IO}
 
 
-def __getattr__(attr_name: str) -> Any:
+def __getattr__(attr_name: str) -> object:
     if attr_name == "__version__":
         from importlib.metadata import version
 

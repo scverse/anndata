@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from functools import reduce
 from itertools import chain, pairwise
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pandas as pd
@@ -17,15 +17,15 @@ from ..._core.index import _normalize_index, _normalize_indices
 from ..._core.merge import concat_arrays, inner_concat_aligned_mapping
 from ..._core.sparse_dataset import BaseCompressedSparseDataset
 from ..._core.views import _resolve_idx
-from ...compat import old_positionals
-from ...utils import warn
+from ...compat import known_dim, old_positionals
+from ...utils import set_module, warn
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
     from typing import Literal
 
     from ..._types import Join_T
-    from ...typing import Index
+    from ...typing import AlignedArray, Index, _Index1DNorm
 
 ATTRS = ["obs", "obsm", "layers"]
 
@@ -127,6 +127,12 @@ class _ConcatViewMixin:
 
 
 class _IterateViewMixin:
+    if TYPE_CHECKING:
+
+        @property
+        def shape(self) -> tuple[int, ...] | None: ...
+        def __getitem__(self, index: Index, /) -> object: ...
+
     @old_positionals("axis", "shuffle", "drop_last")
     def iterate_axis(
         self,
@@ -153,17 +159,19 @@ class _IterateViewMixin:
             msg = "Axis should be either 0 or 1."
             raise ValueError(msg)
 
-        n = self.shape[axis]
+        if (shape := self.shape) is None:
+            msg = f"Cannot iterate over {self!r} since it has no shape."
+            raise TypeError(msg)
+        n = shape[axis]
         indices = np.random.permutation(n).tolist() if shuffle else list(range(n))
 
         for i in range(0, n, batch_size):
             idx = indices[i : min(i + batch_size, n)]
-            batch = self[:, idx] if axis == 1 else self[idx]
             # only happens if the last batch is smaller than batch_size
-            if len(batch) < batch_size and drop_last:
+            if len(idx) < batch_size and drop_last:
                 continue
 
-            yield batch, idx
+            yield (self[:, idx] if axis == 1 else self[idx]), idx
 
 
 class MapObsView:
@@ -190,7 +198,10 @@ class MapObsView:
         self.dtypes = dtypes
         self.obs_names = obs_names
 
-    def __getitem__(self, key: str, *, use_convert: bool = True):
+    def __getitem__(self, key: str):
+        return self._get(key)
+
+    def _get(self, key: str, *, use_convert: bool = True):
         if self._keys is not None and key not in self._keys:
             msg = f"No {key} in {self.attr} view"
             raise KeyError(msg)
@@ -206,10 +217,12 @@ class MapObsView:
 
             if isinstance(arr, pd.DataFrame):
                 arrs.append(arr.iloc[idx])
+            elif isinstance(arr, pd.Series):  # only in `obs`, i.e. without `vidx`
+                arrs.append(arr.iloc[oidx])
             else:
                 if vidx is not None:
                     idx = np.ix_(*idx) if not isinstance(idx[1], slice) else idx
-                arrs.append(arr.iloc[idx] if isinstance(arr, pd.Series) else arr[idx])
+                arrs.append(arr[idx])
 
         if len(arrs) > 1:
             _arr = _merge(arrs)
@@ -225,18 +238,18 @@ class MapObsView:
 
         return _arr
 
-    def keys(self):
+    def keys(self) -> list[str]:
         if self._keys is not None:
             return self._keys
         else:
             return list(getattr(self.adatas[0], self.attr).keys())
 
     @old_positionals("use_convert")
-    def to_dict(self, keys: Iterable[str] | None = None, *, use_convert=True):
+    def to_dict(self, keys: Iterable[str] | None = None, *, use_convert: bool = True):
         dct = {}
         keys = self.keys() if keys is None else keys
         for key in keys:
-            dct[key] = self.__getitem__(key, use_convert=use_convert)
+            dct[key] = self._get(key, use_convert=use_convert)
         return dct
 
     @property
@@ -245,11 +258,12 @@ class MapObsView:
             return None
         return pd.DataFrame(self.to_dict(use_convert=False), index=self.obs_names)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         descr = f"View of {self.attr} with keys: {str(self.keys())[1:-1]}"
         return descr
 
 
+@set_module("anndata.experimental")
 class AnnCollectionView(_ConcatViewMixin, _IterateViewMixin):
     """\
     An object to access the observation attributes of `adatas` in AnnCollection.
@@ -575,8 +589,7 @@ class AnnCollectionView(_ConcatViewMixin, _IterateViewMixin):
         return self.reference.attrs_keys
 
 
-DictCallable = dict[str, Callable]
-ConvertType = Callable | dict[str, Callable | DictCallable]
+type ConvertType = Callable | Mapping[str, ConvertType]
 
 
 @doctest_filterwarnings("ignore", r"Moving element.*uns.*to.*obsp", FutureWarning)
@@ -694,7 +707,7 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
         convert: ConvertType | None = None,
         harmonize_dtypes: bool = True,
         indices_strict: bool = True,
-    ):
+    ) -> None:
         if isinstance(adatas, Mapping):
             if keys is not None:
                 msg = (
@@ -707,6 +720,7 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
             adatas = list(adatas)
 
         # check if the variables are the same in all adatas
+        self.adatas_vidx: list[_Index1DNorm | int | np.integer | pd.MultiIndex | None]
         self.adatas_vidx = [None for adata in adatas]
         vars_names_list = [adata.var_names for adata in adatas]
         vars_eq = all(adatas[0].var_names.equals(vrs) for vrs in vars_names_list[1:])
@@ -733,14 +747,14 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
             [pd.Series(a.obs_names) for a in adatas], ignore_index=True
         )
         if keys is None:
-            keys = np.arange(len(adatas)).astype(str)
+            keys = list(map(str, range(len(adatas))))
         label_col = pd.Categorical.from_codes(
             np.repeat(np.arange(len(adatas)), [a.shape[0] for a in adatas]),
-            categories=keys,
+            categories=pd.Index(keys),
         )
         if index_unique is not None:
             concat_indices = concat_indices.str.cat(
-                label_col.map(str, na_action="ignore"), sep=index_unique
+                list(label_col.map(str, na_action="ignore")), sep=index_unique
             )
         self.obs_names = pd.Index(concat_indices)
 
@@ -755,9 +769,9 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
         if join_obs is not None:
             view_attrs.remove("obs")
             self._attrs.append("obs")
-            concat_annot = pd.concat(
-                [a.obs for a in adatas], join=join_obs, ignore_index=True
-            )
+            # `pd.concat` can’t deal with the lazy `Dataset2D` variant of `obs`
+            obs_dfs = [cast("pd.DataFrame", a.obs) for a in adatas]
+            concat_annot = pd.concat(obs_dfs, join=join_obs, ignore_index=True)
             concat_annot.index = self.obs_names
             self._obs = concat_annot
         else:
@@ -775,7 +789,9 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
                 [a.obsm for a in adatas], index=self.obs_names
             )
             self._obsm = (
-                AxisArrays(self, axis=0, store={}) if self._obsm == {} else self._obsm
+                AxisArrays(cast("AnnData", self), axis=0, store={})
+                if self._obsm == {}
+                else self._obsm
             )
 
         # process inner join of views
@@ -815,14 +831,27 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
 
         self.indices_strict = indices_strict
 
-    def __getitem__(self, index: Index):
+    def __getitem__(self, index: Index) -> AnnCollectionView:
+        """Lazily subset the collection.
+
+        Parameters
+        ----------
+        index
+            An :type:`~anndata.typing.Index` along observations and variables,
+            as for :class:`~anndata.AnnData`.
+
+        Returns
+        -------
+        A view that only loads data from the underlying objects when accessed.
+        Use its `to_adata` method to get an :class:`~anndata.AnnData` object.
+        """
         oidx, vidx = _normalize_indices(index, self.obs_names, self.var_names)
         resolved_idx = self._resolve_idx(oidx, vidx)
 
         return AnnCollectionView(self, self.convert, resolved_idx)
 
     @property
-    def convert(self):
+    def convert(self) -> ConvertType | None:
         """On the fly converters for keys of attributes and data matrix.
 
         A function or a Mapping of functions which will be applied
@@ -849,11 +878,11 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
         return self._convert
 
     @convert.setter
-    def convert(self, value):
+    def convert(self, value: ConvertType | None) -> None:
         self._convert = value
 
     @property
-    def obs(self):
+    def obs(self) -> pd.DataFrame:
         """One-dimensional annotation of observations.
 
         If `join_obs` was set to "inner" and "outer", subset objects' `.obs`
@@ -862,7 +891,7 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
         return self._obs
 
     @property
-    def obsm(self):
+    def obsm(self) -> AxisArrays | None:
         """Multi-dimensional annotation of observations.
 
         If `join_obsm` was set to "inner", subset objects' `.obsm`
@@ -872,24 +901,24 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
         return self._obsm
 
     @property
-    def shape(self):
+    def shape(self) -> tuple[int, int]:
         """Shape of the lazily concatenated data matrix"""
         return self.limits[-1], len(self.var_names)
 
     @property
-    def n_obs(self):
+    def n_obs(self) -> int:
         """Number of observations."""
         return self.shape[0]
 
     @property
-    def n_vars(self):
+    def n_vars(self) -> int:
         """Number of variables/features."""
         return self.shape[1]
 
-    def __len__(self):
+    def __len__(self) -> int:
         return self.limits[-1]
 
-    def to_adata(self):
+    def to_adata(self) -> AnnData:
         """Convert this AnnCollection object to an AnnData object.
 
         The AnnData object won't have `.X`, only `.obs` and `.obsm`.
@@ -904,7 +933,7 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
                 else None
             )
         else:
-            obsm = self.obsm.copy()
+            obsm = None if self.obsm is None else self.obsm.copy()
 
         obs = self.obs.copy()
         if "obs" in self._view_attrs_keys and concat_view.obs is not None:
@@ -916,7 +945,7 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
         adata.var_names = self.var_names
         return adata
 
-    def lazy_attr(self, attr, key=None):
+    def lazy_attr(self, attr: str, key: str | None = None) -> LazyAttrData:
         """Get a subsettable key from an attribute (array-like) or an attribute.
 
         Returns a LazyAttrData object which provides subsetting over the specified
@@ -926,12 +955,12 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
         return LazyAttrData(self, attr, key)
 
     @property
-    def has_backed(self):
+    def has_backed(self) -> bool:
         """`True` if `adatas` have backed AnnData objects, `False` otherwise."""
         return any(adata.isbacked for adata in self.adatas)
 
     @property
-    def attrs_keys(self):
+    def attrs_keys(self) -> dict[str, list[str]]:
         """Dict of all accessible attributes and their keys."""
         _attrs_keys = {}
         for attr in self._attrs:
@@ -940,7 +969,7 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
         _attrs_keys.update(self._view_attrs_keys)
         return _attrs_keys
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         n_obs, n_vars = self.shape
         descr = f"AnnCollection object with n_obs × n_vars = {n_obs} × {n_vars}"
         descr += f"\n  constructed from {len(self.adatas)} AnnData objects"
@@ -966,12 +995,12 @@ class AnnCollection(_ConcatViewMixin, _IterateViewMixin):
 
 
 class LazyAttrData(_IterateViewMixin):
-    def __init__(self, adset: AnnCollection, attr: str, key: str | None = None):
+    def __init__(self, adset: AnnCollection, attr: str, key: str | None = None) -> None:
         self.adset = adset
         self.attr = attr
         self.key = key
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: Index) -> AlignedArray:
         oidx = None
         vidx = None
 
@@ -987,14 +1016,14 @@ class LazyAttrData(_IterateViewMixin):
         return attr_arr if vidx is None else attr_arr[:, vidx]
 
     @property
-    def shape(self):
+    def shape(self) -> tuple[int, int] | tuple[int] | None:
         shape = self.adset.shape
         if self.attr in {"X", "layers"}:
             return shape
         elif self.attr == "obs":
             return (shape[0],)
         elif self.attr == "obsm" and self.key is not None:
-            return shape[0], self[:1].shape[1]
+            return shape[0], known_dim(self[:1].shape[1])
         else:
             return None
 

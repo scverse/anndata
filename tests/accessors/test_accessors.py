@@ -3,42 +3,87 @@ from __future__ import annotations
 import importlib
 import importlib.resources
 import json
+import re
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 import jsonschema
+import numpy as np
 import pandas as pd
 import pytest
+from referencing import Registry, Resource
 
 from anndata import AnnData
 from anndata.acc import A
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection
-    from typing import Literal
+    from typing import Any, Literal
 
-    from anndata.acc import AdRef, MapAcc, MultiMapAcc
+    from anndata.acc import (
+        AdAcc,
+        AdRef,
+        DFAcc,
+        GraphAcc,
+        ItemAcc,
+        LayerAcc,
+        MapAcc,
+        MetaAcc,
+        MultiAcc,
+        MultiMapAcc,
+    )
+
+    type MatrixAcc = LayerAcc | MultiAcc | GraphAcc | ItemAcc | DFAcc | AdAcc
 
 
-type AdRefSer = Sequence[str | int | None]
+type AdRefSer = Sequence[str | int | AdRefSer | None]
 
 with importlib.resources.open_text("anndata.acc", "acc-schema-v1.json") as f:
     SCHEMA = json.load(f)
+
+REGISTRY = Resource.from_contents(SCHEMA) @ Registry()
+"""Resolves the schema’s `$id` to its contents, so JSON pointers into it work offline."""
+
+
+def validate(data: AdRefSer, pointer: str = "") -> None:
+    """Validate against the schema or a JSON pointer into it, e.g. `/$defs/ref`."""
+    schema = {"$ref": f"{SCHEMA['$id']}#{pointer}"}
+    jsonschema.validate(data, schema, registry=REGISTRY)
+
 
 PATHS: list[tuple[AdRef, AdRefSer]] = [
     (A.X[:, :], ["layers", None, None, None]),
     (A.X[:, "gene-3"], ["layers", None, None, "gene-3"]),
     (A.X["cell-5", :], ["layers", None, "cell-5", None]),
+    (A.X[:, 3], ["layers", None, None, 3]),
+    (A.X[4, :], ["layers", None, 4, None]),
+    (A.X[-1, :], ["layers", None, -1, None]),
     (A.obs["type"], ["obs", "type"]),
     (A.obs.index, ["obs", None]),
     (A.layers["a"][:, :], ["layers", "a", None, None]),
     (A.layers["a"][:, "gene-18"], ["layers", "a", None, "gene-18"]),
     (A.layers["a"]["cell-77", :], ["layers", "a", "cell-77", None]),
+    (A.layers["a"][:, 15], ["layers", "a", None, 15]),
     (A.obsm["umap"][0], ["obsm", "umap", 0]),
     (A.obsm["umap"][1], ["obsm", "umap", 1]),
+    (A.varm["df"][:, 0], ["varm", "df", 0]),
     (A.varp["cons"][:, :], ["varp", "cons", None, None]),
     (A.varp["cons"]["gene-46", :], ["varp", "cons", "gene-46", None]),
     (A.varp["cons"][:, "gene-46"], ["varp", "cons", None, "gene-46"]),
+    (A.varp["cons"][46, :], ["varp", "cons", 46, None]),
+    (A.varp["cons"][:, 46], ["varp", "cons", None, 46]),
+    (A.varm["df"].DF["a"], ["varm", "df", "DF", "a"]),
+    (A.uns["df"].DF.index, ["uns", ["df"], "DF", None]),
+    (A.uns["n"].AD.obs["x"], ["uns", ["n"], "AD", ["obs", "x"]]),
+    (
+        A.uns["n"]["o"].AD.obsm["df"].DF["c"],
+        ["uns", ["n", "o"], "AD", ["obsm", "df", "DF", "c"]],
+    ),
+    (
+        A.uns["n"].AD.uns["m"].AD.X[:, "g"],
+        ["uns", ["n"], "AD", ["uns", ["m"], "AD", ["layers", None, None, "g"]]],
+    ),
+    (A.uns["n"].AD.X[2, :], ["uns", ["n"], "AD", ["layers", None, 2, None]]),
 ]
 
 
@@ -81,7 +126,92 @@ def test_serialization(
 
 
 def test_serialization_schema(ad_serialized: AdRefSer) -> None:
-    jsonschema.validate(ad_serialized, SCHEMA)
+    validate(ad_serialized)
+    validate(ad_serialized, "/$defs/ref")
+    with pytest.raises(jsonschema.ValidationError):
+        validate(ad_serialized, "/$defs/acc")
+
+
+MATRICES: list[tuple[MatrixAcc, AdRefSer]] = [
+    (A.X, ["layers", None]),
+    (A.layers["a"], ["layers", "a"]),
+    (A.obsm["umap"], ["obsm", "umap"]),
+    (A.varm["PCs"], ["varm", "PCs"]),
+    (A.obsp["conn"], ["obsp", "conn"]),
+    (A.varp["cons"], ["varp", "cons"]),
+    (A.uns["a"], ["uns", ["a"]]),
+    (A.uns["a"]["b"], ["uns", ["a", "b"]]),
+    (A.uns["n"].AD.obsm["p"], ["uns", ["n"], "AD", ["obsm", "p"]]),
+    (A.uns["n"].AD.uns["m"], ["uns", ["n"], "AD", ["uns", ["m"]]]),
+    (A.obsm["df"].DF, ["obsm", "df", "DF"]),
+    (A.uns["df"].DF, ["uns", ["df"], "DF"]),
+    (A.uns["n"].AD.varm["df"].DF, ["uns", ["n"], "AD", ["varm", "df", "DF"]]),
+    (A.uns["n"].AD, ["uns", ["n"], "AD"]),
+    (A.uns["n"].AD.uns["m"].AD, ["uns", ["n"], "AD", ["uns", ["m"], "AD"]]),
+]
+
+
+@pytest.mark.parametrize(
+    ("acc", "serialized"), MATRICES, ids=[str(m[0]) for m in MATRICES]
+)
+@pytest.mark.parametrize("vec", [None, False], ids=["vec=None", "vec=False"])
+def test_serialization_matrix(
+    acc: MatrixAcc, serialized: AdRefSer, *, vec: Literal[False] | None
+) -> None:
+    validate(serialized)
+    validate(serialized, "/$defs/acc")
+    with pytest.raises(jsonschema.ValidationError):
+        validate(serialized, "/$defs/ref")
+    assert A.to_json(acc) == serialized
+    assert A.from_json(serialized, vec=vec) == acc
+
+
+@pytest.mark.parametrize(
+    ("serialized", "vec"),
+    [
+        pytest.param(["layers", None], True, id="x-matrix-as-vec"),
+        pytest.param(["layers", None, None, None], False, id="x-vec-as-matrix"),
+        pytest.param(["obs", "type"], False, id="obs-as-matrix"),
+        pytest.param(["obsm", "umap"], True, id="obsm-matrix-as-vec"),
+        pytest.param(["obsm", "umap", 0], False, id="obsm-vec-as-matrix"),
+        pytest.param(["varp", "cons"], True, id="varp-matrix-as-vec"),
+        pytest.param(["uns", ["a"]], True, id="uns-item-as-vec"),
+        pytest.param(["uns", ["a"], "DF", "c"], False, id="uns-df-vec-as-matrix"),
+        pytest.param(["uns", ["a"], "AD", ["obsm", "p"]], True, id="ad-acc-as-vec"),
+    ],
+)
+def test_from_json_vec_mismatch(
+    serialized: AdRefSer, *, vec: Literal[True, False]
+) -> None:
+    with pytest.raises(ValueError, match="vec"):
+        A.from_json(serialized, vec=vec)
+
+
+@pytest.mark.parametrize("acc", [A.obs, A.uns["n"].AD.var, A], ids=str)
+def test_to_json_unsupported(acc: MetaAcc | AdAcc) -> None:
+    with pytest.raises(
+        TypeError, match=rf"Unsupported accessor {re.escape(repr(acc))}$"
+    ):
+        A.to_json(acc)
+
+
+@pytest.mark.parametrize(
+    "serialized",
+    [
+        pytest.param(["uns", []], id="empty-path"),
+        pytest.param(["uns", [0]], id="int-first"),
+        pytest.param(["uns", ["a", 0]], id="int-in-path"),
+        pytest.param(["uns", ["a", True]], id="bool-in-path"),
+        pytest.param(["uns", ["a"], "XX", "c"], id="unknown-cast"),
+        pytest.param(["obsm", "p", "AD", ["obs", "x"]], id="ad-cast-on-obsm"),
+        pytest.param(["uns", ["a"], ["DF", "c"]], id="nested-cast"),
+    ],
+)
+def test_from_json_invalid(serialized: AdRefSer) -> None:
+    with pytest.raises(jsonschema.ValidationError):
+        validate(serialized)
+    with pytest.raises(ValueError, match=r"Failed to parse"):
+        A.from_json(serialized)
 
 
 @pytest.mark.parametrize(
@@ -101,14 +231,18 @@ def test_dims(ad_ref: AdRef, dims: Collection[Literal["obs", "var"]]) -> None:
     assert ad_ref.dims == dims
 
 
+OBS_MAPS: Sequence[MapAcc] = [A.obsm, A.obsp]
+VAR_MAPS: Sequence[MapAcc] = [A.varm, A.varp]
+
+
 @pytest.mark.parametrize(
     ("obj", "expected"),
     [
         pytest.param(A.layers["a"], "a", id="A.layers[]"),
-        *[pytest.param(o, "obs", id=str(o)) for o in [A.obs, A.obsm, A.obsp]],
-        *[pytest.param(v, "var", id=str(v)) for v in [A.var, A.varm, A.varp]],
-        *[pytest.param(o["b"], ("obs", "b"), id=f"{o}[]") for o in [A.obsm, A.obsp]],
-        *[pytest.param(v["c"], ("var", "c"), id=f"{v}[]") for v in [A.varm, A.varp]],
+        *[pytest.param(o, "obs", id=str(o)) for o in [A.obs, *OBS_MAPS]],
+        *[pytest.param(v, "var", id=str(v)) for v in [A.var, *VAR_MAPS]],
+        *[pytest.param(o["b"], ("obs", "b"), id=f"{o}[]") for o in OBS_MAPS],
+        *[pytest.param(v["c"], ("var", "c"), id=f"{v}[]") for v in VAR_MAPS],
         pytest.param(A.obs["d"], (A.obs, "d"), id="path"),
     ],
 )
@@ -134,27 +268,32 @@ def test_match(*, obj: object, expected: object) -> None:
 @pytest.mark.parametrize(
     "mk_path",
     [
-        pytest.param(lambda: A.X["c1"], id="x-notuple"),
-        pytest.param(lambda: A.X[:3, :], id="x-partslice"),
-        pytest.param(lambda: A.X[:, b""], id="x-nostr"),
-        pytest.param(lambda: A.X[["a"], ["b"]], id="x-twolists"),
-        pytest.param(lambda: A.layers[1], id="layers-nostr"),
-        pytest.param(lambda: A.layers["a"][:3, :], id="layer-partslice"),
-        pytest.param(lambda: A.layers["a"][:, b""], id="layer-nostr"),
-        pytest.param(lambda: A.layers["a"][["a"], ["b"]], id="layer-twolists"),
-        pytest.param(lambda: A.obs[1], id="obs-nostr"),
-        pytest.param(lambda: A.obsm[0], id="obsms-nostr"),
-        pytest.param(lambda: A.obsm["a"][:3, 0], id="obsm-partslice"),
-        pytest.param(lambda: A.obsm["a"]["b"], id="obsm-noint"),
-        pytest.param(lambda: A.varp[0], id="varps-nostr"),
-        pytest.param(lambda: A.varp["x"][0, :], id="varp-nostr-inner"),
-        pytest.param(lambda: A.varp["x"]["a", "b"], id="varp-twostr"),
-        pytest.param(lambda: A.varp["x"][["a"], ["b"]], id="varp-twolists"),
+        pytest.param(lambda a: a.X["c1"], id="x-notuple"),
+        pytest.param(lambda a: a.X[:3, :], id="x-partslice"),
+        pytest.param(lambda a: a.X[:, b""], id="x-nostr"),
+        pytest.param(lambda a: a.X[["a"], ["b"]], id="x-twolists"),
+        pytest.param(lambda a: a.X[True, :], id="x-bool"),
+        pytest.param(lambda a: a.X[:, [True, False]], id="x-bool-list"),
+        pytest.param(lambda a: a.layers[1], id="layers-nostr"),
+        pytest.param(lambda a: a.layers["a"][:3, :], id="layer-partslice"),
+        pytest.param(lambda a: a.layers["a"][:, b""], id="layer-nostr"),
+        pytest.param(lambda a: a.layers["a"][["a"], ["b"]], id="layer-twolists"),
+        pytest.param(lambda a: a.obs[1], id="obs-nostr"),
+        pytest.param(lambda a: a.obsm[0], id="obsms-nostr"),
+        pytest.param(lambda a: a.obsm["a"][:3, 0], id="obsm-partslice"),
+        pytest.param(lambda a: a.obsm["a"]["b"], id="obsm-noint"),
+        pytest.param(lambda a: a.obsm["a"][True], id="obsm-bool"),
+        pytest.param(lambda a: a.obsm["a"][[True, False]], id="obsm-bool-list"),
+        pytest.param(lambda a: a.varp[0], id="varps-nostr"),
+        pytest.param(lambda a: a.varp["x"]["a", "b"], id="varp-twostr"),
+        pytest.param(lambda a: a.varp["x"][["a"], ["b"]], id="varp-twolists"),
+        pytest.param(lambda a: a.varp["x"][:, False], id="varp-bool"),
+        pytest.param(lambda a: a.varp["x"][:, :3], id="varp-partslice"),
     ],
 )
-def test_invalid(mk_path: Callable[[], AdRef]) -> None:
+def test_invalid(mk_path: Callable[[Any], AdRef]) -> None:
     with pytest.raises((ValueError, TypeError)):
-        mk_path()
+        mk_path(A)
 
 
 @pytest.mark.parametrize(
@@ -178,6 +317,12 @@ def test_invalid(mk_path: Callable[[], AdRef]) -> None:
             [A.layers["l"][:, "x"], A.layers["l"][:, "y"]],
             id="layer-var",
         ),
+        pytest.param(lambda l: A.X[l(1, 2), :], [A.X[1, :], A.X[2, :]], id="x-obs-int"),
+        pytest.param(
+            lambda l: A.layers["l"][:, l(3, 4)],
+            [A.layers["l"][:, 3], A.layers["l"][:, 4]],
+            id="layer-var-int",
+        ),
         pytest.param(
             lambda l: A.varm["p"][l(0, 1)],
             [A.varm["p"][:, 0], A.varm["p"][:, 1]],
@@ -198,6 +343,11 @@ def test_invalid(mk_path: Callable[[], AdRef]) -> None:
             [A.obsp["p"][:, "a"], A.obsp["p"][:, "b"]],
             id="obsp-1",
         ),
+        pytest.param(
+            lambda l: A.obsp["p"][:, l(5, 6)],
+            [A.obsp["p"][:, 5], A.obsp["p"][:, 6]],
+            id="obsp-int",
+        ),
     ],
 )
 @pytest.mark.parametrize(
@@ -205,8 +355,9 @@ def test_invalid(mk_path: Callable[[], AdRef]) -> None:
     [
         lambda *e: [*e],
         lambda *e: pd.Index([*e], dtype=type(e[0])),
+        lambda *e: [*np.array(e)],  # numpy scalars: `np.int64`, `np.str_`
     ],
-    ids=["list", "index"],
+    ids=["list", "index", "list-np"],
 )
 def test_special[C](
     mk_expr: Callable[[C], list[AdRef]], mk_list: C, expanded: list[AdRef]
@@ -219,13 +370,15 @@ def test_special[C](
 @pytest.mark.parametrize(
     "ref_or_acc",
     [
-        *(p[0] for p in PATHS),
+        *(p[0] for p in PATHS if p[1][0] != "uns"),  # see test_nested.py for those
         A.X,
         A.obs,
         A.layers,
         A.layers["a"],
         A.obsm,
         A.obsm["umap"],
+        A.obsm["umap"][-1],  # negative indices count from the end, as in numpy
+        A.obsm["umap"][-2],
         A.varp,
         A.varp["cons"],
     ],
@@ -240,13 +393,18 @@ def test_in(adata: AnnData, ref_or_acc: AdRef | MapAcc) -> None:
     [
         A.layers["a"]["gene-0", :],  # not an obs name
         A.layers["a"][:, "cell-3"],  # not a var name
+        A.X[100, :],  # out of range: 100 obs
+        A.X[-101, :],
+        A.layers["a"][:, 50],  # out of range: 50 vars
         A.layers["b"],
         A.obsm["umap"][:, 3],
+        A.obsm["umap"][:, -3],
         A.obsm["b"],
-        A.varm,
         A.obsp,
         A.varp["cons"]["cell-1", :],  # not a var name
         A.varp["cons"][:, "cell-2"],  # not a var name either
+        A.varp["cons"][50, :],  # out of range: 50 vars
+        A.varp["cons"][:, -51],
         A.varp["b"],
     ],
     ids=str,
@@ -273,7 +431,9 @@ def test_not_in_empty(ad_ref: AdRef) -> None:
     ],
 )
 def test_get_full_array(
-    adata: AnnData, acc: object, expected: Callable[[AnnData], object]
+    adata: AnnData,
+    acc: LayerAcc | MetaAcc | MultiAcc | GraphAcc,
+    expected: Callable[[AnnData], object],
 ) -> None:
     assert expected(adata) is adata[acc]
 
@@ -281,7 +441,7 @@ def test_get_full_array(
 @pytest.mark.parametrize("acc", [A.obsm, A.varm], ids=str)
 def test_get_full_array_map_unsupported(adata: AnnData, acc: MultiMapAcc) -> None:
     with pytest.raises(IndexError, match=rf"Cannot index with {acc}"):
-        adata[acc]
+        adata[acc]  # ty: ignore[invalid-argument-type]  # deliberately invalid
 
 
 @pytest.mark.parametrize(
@@ -336,9 +496,21 @@ def test_resolve_matrix(
         pytest.param("obsp.g[c1,:]", False, id="obsp-vec-as-matrix"),
     ],
 )
-def test_resolve_vec_mismatch(spec: str, *, vec: bool) -> None:
+def test_resolve_vec_mismatch(spec: str, *, vec: Literal[True, False]) -> None:
     with pytest.raises(ValueError, match="vec"):
         A.resolve(spec, vec=vec)
+
+
+@pytest.mark.parametrize(
+    ("spec", "pat"),
+    [
+        pytest.param("Xenon", r"Unknown accessor name", id="x-like"),
+        pytest.param("Xenon[:,:]", r"Unknown accessor name", id="x-vec-like"),
+    ],
+)
+def test_resolve_errors(spec: str, *, pat: str) -> None:
+    with pytest.raises(ValueError, match=pat):
+        A.resolve(spec)
 
 
 @pytest.mark.parametrize(
@@ -346,5 +518,7 @@ def test_resolve_vec_mismatch(spec: str, *, vec: bool) -> None:
     [("X", True), ("X[:,:]", False)],
     ids=["as-vec", "as-matrix"],
 )
-def test_resolve_vec_mismatch_not_strict(spec: str, *, vec: bool) -> None:
+def test_resolve_vec_mismatch_not_strict(
+    spec: str, *, vec: Literal[True, False]
+) -> None:
     assert A.resolve(spec, strict=False, vec=vec) is None

@@ -1,10 +1,23 @@
 # Contributing
 
-AnnData follows the development practices outlined in the [Scanpy contribution guide](https://scanpy.readthedocs.io/en/latest/dev/release.html).
+AnnData follows the development practices outlined in the [Scanpy release guide](https://scanpy.readthedocs.io/en/latest/dev/release.html).
 
 ```{eval-rst}
 .. include:: _key_contributors.rst
 ```
+
+## Code checks
+
+We use [prek][] to run the [pre-commit][] hooks that enforce code style, formatting, and static type checking.
+Install it and run `prek install` once to set up the git hook, then `prek run --all-files` or `hatch check` to check the whole repository.
+The same hooks run in the `Pre-commit checks` job of the CI, and Dependabot keeps their versions current.
+
+Static type checking is done by [ty][] over `src` and `tests`, configured through `[tool.ty]` in the `pyproject.toml`.
+Diagnostics in functions without annotations are recorded in `ty-baseline.json`, don’t add new entries.
+
+[prek]: https://prek.j178.dev/
+[pre-commit]: https://pre-commit.com/
+[ty]: https://docs.astral.sh/ty/
 
 ## CI
 

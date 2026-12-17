@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections import OrderedDict, defaultdict
 from collections.abc import Mapping, MutableMapping, Sequence
 from copy import copy, deepcopy
+from dataclasses import dataclass
 from functools import singledispatchmethod
 from pathlib import Path
 from textwrap import dedent
@@ -15,56 +16,75 @@ from typing import TYPE_CHECKING, cast, overload
 import h5py
 import numpy as np
 import pandas as pd
+import zarr
 from natsort import natsorted
 from pandas.api.types import infer_dtype
-from scipy.sparse import issparse
 from scverse_misc import Deprecation, deprecated
 
-from anndata._core.access import ElementRef
-from anndata._core.sparse_dataset import sparse_dataset
-from anndata.types import SupportsArrayApiBase
-
 from .. import utils
+from .._core.access import ElementRef
 from .._settings import settings
 from .._warnings import ImplicitModificationWarning
+from .._write_compat import WriteCompat, WriteFeatures
 from ..compat import (
     AwkArray,
     CSArray,
+    CSMatrix,
+    Empty,
     IndexManager,
     XDataset,
-    ZarrArray,
     _move_adj_mtx,
     has_xp,
     old_positionals,
     pandas_as_str,
 )
 from ..logging import anndata_logger as logger
+from ..types import AnnDataLikeMetadataOnly, SupportsArrayApiBase
 from ..utils import (
+    asarray,
     axis_len,
     deprecation_msg,
     ensure_df_homogeneous,
-    get_union_members,
     iter_outer,
     raise_value_error_if_multiindex_columns,
     set_module,
+    to_df,
     warn,
 )
 from .aligned_df import _gen_dataframe
-from .aligned_mapping import AlignedMappingProperty, AxisArrays, Layers, PairwiseArrays
+from .aligned_mapping import (
+    AlignedMappingBase,
+    AlignedMappingProperty,
+    AxisArrays,
+    Layers,
+    PairwiseArrays,
+    _on_disk_x,
+)
 from .file_backing import AnnDataFileManager, to_memory
-from .index import _get_vector_ambiguous, _normalize_indices, _subset
+from .index import (
+    _as_numpy_idx,
+    _get_vector_ambiguous,
+    _normalize_indices,
+    _subset,
+    _subset_dispatch,
+)
 from .raw import Raw
 from .sparse_dataset import BaseCompressedSparseDataset
 from .storage import _non_2d_message, coerce_array
-from .views import DictView, _resolve_idxs, as_view
+from .views import (
+    DictView,
+    _resolve_idxs,
+    as_view,
+    remove_unused_categories,
+)
 from .xarray import Dataset2D
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Hashable
     from os import PathLike
     from typing import Any, ClassVar, Literal
 
-    from scipy import sparse
+    from numpy.typing import NDArray
     from zarr.storage import StoreLike
 
     from anndata._types import AnnDataElem
@@ -72,20 +92,37 @@ if TYPE_CHECKING:
 
     from .._types import ReduceFunc
     from ..acc import (
+        AdAcc,
         AdRef,
         Array,
         DataFrameLike,
-        FullArray,
+        DFAcc,
         GraphAcc,
+        ItemAcc,
         LayerAcc,
         MapAcc,
-        MetaAcc,
         MultiAcc,
         RefAcc,
     )
-    from ..compat import CSArray, CSMatrix
-    from ..typing import AxisStorable, Index, Index1D, _Index1DNorm, _XDataType
+    from ..types import WriteCompatStr
+    from ..typing import (
+        AlignedArray,
+        Index,
+        Index1D,
+        Storable,
+        _Index,
+        _Index1DNorm,
+        _Index1DNormBase,
+    )
+    from .aligned_df import IntoAlignedDf
     from .aligned_mapping import AxisArraysView, LayersView, PairwiseArraysView
+    from .index import NumpyIdx1D, SubsetIdx
+    from .sparse_dataset import BackedSparseMatrix
+
+    type IntoAlignedMapping = Mapping[str, AlignedArray] | NDArray[np.void] | None
+    type IntoLayers = (
+        Mapping[str, AlignedArray] | Mapping[str | None, AlignedArray] | None
+    )
 
 
 @set_module("anndata")
@@ -203,25 +240,7 @@ class AnnData:  # noqa: PLW1641
     .. _scikit-learn: http://scikit-learn.org/
     """
 
-    _DONT_HIDE_DEPRECATED: ClassVar = {"concatenate"}
-
     _BACKED_ATTRS: ClassVar[list[str]] = ["X", "raw.X"]
-
-    # backwards compat
-    _H5_ALIASES: ClassVar[dict[str, set[str]]] = dict(
-        X={"X", "_X", "data", "_data"},
-        obs={"obs", "_obs", "smp", "_smp"},
-        var={"var", "_var"},
-        uns={"uns"},
-        obsm={"obsm", "_obsm", "smpm", "_smpm"},
-        varm={"varm", "_varm"},
-        layers={"layers", "_layers"},
-    )
-
-    _H5_ALIASES_NAMES: ClassVar[dict[str, set[str]]] = dict(
-        obs={"obs_names", "smp_names", "row_names", "index"},
-        var={"var_names", "col_names", "index"},
-    )
 
     _accessors: ClassVar[set[str]] = set()
 
@@ -229,6 +248,19 @@ class AnnData:  # noqa: PLW1641
     _adata_ref: AnnData | None
     _oidx: _Index1DNorm[IndexManager] | None
     _vidx: _Index1DNorm[IndexManager] | None
+
+    # data attributes, set by both `_init_as_view` and `_init_as_actual`
+    _obs: pd.DataFrame | Dataset2D
+    _var: pd.DataFrame | Dataset2D
+    _uns: MutableMapping
+    _raw: Raw | None
+
+    # backing stores for the `AlignedMappingProperty`s below
+    _layers: MutableMapping[str | None, AlignedArray | None]
+    _obsm: MutableMapping[str, AlignedArray]
+    _varm: MutableMapping[str, AlignedArray]
+    _obsp: MutableMapping[str, AlignedArray]
+    _varp: MutableMapping[str, AlignedArray]
 
     @old_positionals(
         "obsm",
@@ -243,21 +275,21 @@ class AnnData:  # noqa: PLW1641
     )
     def __init__(  # noqa: PLR0913
         self,
-        X: _XDataType | pd.DataFrame | None = None,
-        obs: pd.DataFrame | Mapping[str, Iterable[Any]] | None = None,
-        var: pd.DataFrame | Mapping[str, Iterable[Any]] | None = None,
+        X: AlignedArray | None = None,
+        obs: IntoAlignedDf = None,
+        var: IntoAlignedDf = None,
         uns: Mapping[str, Any] | None = None,
         *,
-        obsm: np.ndarray | Mapping[str, Sequence[Any]] | None = None,
-        varm: np.ndarray | Mapping[str, Sequence[Any]] | None = None,
-        layers: Mapping[str, _XDataType] | None = None,
-        raw: Mapping[str, Any] | None = None,
+        obsm: IntoAlignedMapping = None,
+        varm: IntoAlignedMapping = None,
+        layers: IntoLayers = None,
+        raw: Raw | Mapping[str, Any] | None = None,
         shape: tuple[int, int] | None = None,
         filename: PathLike[str] | str | None = None,
         filemode: Literal["r", "r+"] | None = None,
         asview: bool = False,
-        obsp: np.ndarray | Mapping[str, Sequence[Any]] | None = None,
-        varp: np.ndarray | Mapping[str, Sequence[Any]] | None = None,
+        obsp: IntoAlignedMapping = None,
+        varp: IntoAlignedMapping = None,
         oidx: _Index1DNorm | int | np.integer | None = None,
         vidx: _Index1DNorm | int | np.integer | None = None,
     ):
@@ -292,10 +324,9 @@ class AnnData:  # noqa: PLW1641
     def _init_as_view(
         self,
         adata_ref: AnnData,
-        oidx: _Index1DNorm | int | np.integer,
-        vidx: _Index1DNorm | int | np.integer,
-    ):
-        self._is_view = True
+        oidx: _Index1DNorm[IndexManager] | int | np.integer,
+        vidx: _Index1DNorm[IndexManager] | int | np.integer,
+    ) -> None:
         if isinstance(oidx, int | np.integer):
             if not (-adata_ref.n_obs <= oidx < adata_ref.n_obs):
                 msg = f"Observation index `{oidx}` is out of range."
@@ -315,64 +346,61 @@ class AnnData:  # noqa: PLW1641
             prev_oidx, prev_vidx = adata_ref._oidx, adata_ref._vidx
             adata_ref = adata_ref._adata_ref
             oidx, vidx = _resolve_idxs((prev_oidx, prev_vidx), (oidx, vidx), adata_ref)
-        for axis, idx in [("o", oidx), ("v", vidx)]:
-            setattr(
-                self,
-                f"_{axis}idx",
-                IndexManager.from_array(idx) if has_xp(idx) else idx,
-            )
+        self._oidx = IndexManager.from_array(oidx) if has_xp(oidx) else oidx
+        self._vidx = IndexManager.from_array(vidx) if has_xp(vidx) else vidx
 
         # self._adata_ref is never a view
         self._adata_ref = adata_ref
         # the file is the same as of the reference object
-        self.file = adata_ref.file
+        self.file: AnnDataFileManager = adata_ref.file
 
         # views on attributes of adata_ref
-        var_sub = adata_ref.var.iloc[
-            np.array(self._vidx) if isinstance(self._vidx, IndexManager) else self._vidx
-        ]
-        obs_sub = adata_ref.obs.iloc[
-            np.array(self._oidx) if isinstance(self._oidx, IndexManager) else self._oidx
-        ]
+        # pandas cannot be indexed with an `IndexManager` or an array-API array
+        vidx_np, oidx_np = _as_numpy_idx(self._vidx), _as_numpy_idx(self._oidx)
+        var_sub = adata_ref.var.iloc[vidx_np]
+        obs_sub = adata_ref.obs.iloc[oidx_np]
+        _IndexCache(adata_ref.var.index).pass_on_unique(var_sub.index, vidx_np)
+        _IndexCache(adata_ref.obs.index).pass_on_unique(obs_sub.index, oidx_np)
         # fix categories
         uns = copy(adata_ref._uns)
         if settings.remove_unused_categories:
             self._remove_unused_categories(adata_ref.obs, obs_sub, uns)
             self._remove_unused_categories(adata_ref.var, var_sub, uns)
-        # set attributes
-        self._obs = as_view(obs_sub, view_args=(self, "obs"))
-        self._var = as_view(var_sub, view_args=(self, "var"))
+        # set attributes; categories are fixed already, so skip `as_view_df` doing it again
+        self._obs = as_view(obs_sub, (self, "obs"), remove_unused_categories=False)
+        self._var = as_view(var_sub, (self, "var"), remove_unused_categories=False)
         self._uns = uns
 
         # set raw, easy, as it’s immutable anyways...
-        if adata_ref._raw is not None:
+        if (ref_raw := adata_ref._raw) is not None:
             # slicing along variables axis is ignored
-            self._raw = adata_ref.raw[self, oidx]
+            self._raw = ref_raw._getitem(oidx, parent=self)
         else:
             self._raw = None
 
     def _init_as_actual(  # noqa: PLR0912, PLR0913, PLR0915
         self,
-        X=None,
+        X: AnnData | AlignedArray | None = None,
         *,
-        obs=None,
-        var=None,
-        uns=None,
-        obsm=None,
-        varm=None,
-        varp=None,
-        obsp=None,
-        raw=None,
-        layers=None,
-        shape=None,
-        filename=None,
-        filemode=None,
-    ):
+        obs: IntoAlignedDf = None,
+        var: IntoAlignedDf = None,
+        uns: Mapping[str, Any] | None = None,
+        obsm: IntoAlignedMapping = None,
+        varm: IntoAlignedMapping = None,
+        varp: IntoAlignedMapping = None,
+        obsp: IntoAlignedMapping = None,
+        raw: Raw | Mapping[str, Any] | None = None,
+        layers: IntoLayers = None,
+        shape: tuple[int, int] | None = None,
+        filename: PathLike[str] | str | None = None,
+        filemode: Literal["r", "r+"] | None = None,
+    ) -> None:
         # view attributes
-        self._is_view = False
         self._adata_ref = None
         self._oidx = None
         self._vidx = None
+
+        layers = _widen_layers_type(layers)
 
         # ----------------------------------------------------------------------
         # various ways of initializing the data
@@ -398,25 +426,18 @@ class AnnData:  # noqa: PLW1641
                     msg = "If `X` is a dict no further arguments must be provided."
                     raise ValueError(msg)
                 obs, var, uns, obsm, varm, obsp, varp, layers, raw = (
-                    X.obs,
-                    X.var,
-                    X.uns,
-                    X.obsm,
-                    X.varm,
-                    X.obsp,
-                    X.varp,
-                    X.layers,
-                    X.raw,
+                    *(X.obs, X.var, X.uns, X.obsm, X.varm),
+                    *(X.obsp, X.varp, X.layers, X.raw),
                 )
                 X = X.layers.get(None)
 
-            if layers is not None and None in layers:
-                if X is not None and X is not layers[None]:
+            if layers is not None and (x_from_layers := layers.get(None)) is not None:
+                if X is not None and X is not x_from_layers:
                     msg = (
                         "If you provide `layers[None]` and `X`, they must be identical."
                     )
                     raise ValueError(msg)
-                X = layers[None]
+                X = x_from_layers
 
             # init from DataFrame
             elif isinstance(X, pd.DataFrame):
@@ -442,6 +463,7 @@ class AnnData:  # noqa: PLW1641
         # ----------------------------------------------------------------------
 
         # check data type of X
+        source: Literal["X", "shape"]
         if X is not None:
             X = coerce_array(X, name="X")
             if shape is not None:
@@ -478,7 +500,7 @@ class AnnData:  # noqa: PLW1641
                 raise ValueError(msg)
 
         # unstructured annotations
-        self.uns = uns or OrderedDict()
+        self.uns = uns if isinstance(uns, MutableMapping) else OrderedDict(uns or {})
 
         # aligned mappings go through `AlignedMappingProperty.__set__`, which validates and coerces
         # (`layers` is done a bit farther down in the same way)
@@ -488,7 +510,8 @@ class AnnData:  # noqa: PLW1641
         self.obsp = obsp
         self.varp = varp
 
-        # Backwards compat for connectivities matrices in uns["neighbors"]
+        # Backwards compat for connectivities matrices in uns["neighbors"],
+        # still needed for scanpy<1.13.1’s pre-0.7 `pbmc3k_processed` dataset
         _move_adj_mtx({"uns": self._uns, "obsp": self._obsp})
         self._check_dimensions()
         if settings.check_uniqueness:
@@ -499,10 +522,7 @@ class AnnData:  # noqa: PLW1641
                 "got raw from other adata but also filename?"
             )
             if {"raw", "raw.X"} & set(self.file):
-                raw = dict(X=None, **raw)
-
-        # clean up old formats
-        self._clean_up_old_format(uns)
+                raw = dict(X=None, **(raw or {}))
 
         # layers
         self.layers = layers
@@ -519,7 +539,20 @@ class AnnData:  # noqa: PLW1641
     def __sizeof__(
         self, *, show_stratified: bool = False, with_disk: bool = False
     ) -> int:
-        def cs_to_bytes(X: CSArray | CSMatrix) -> int:
+        """Get the size of the object’s data in bytes.
+
+        :func:`sys.getsizeof` calls this with the default arguments.
+
+        Parameters
+        ----------
+        show_stratified
+            Print the size of each non-empty element (`X`, `obs`, `layers`, …).
+        with_disk
+            Count arrays backed on disk with their full size
+            instead of the size of their in-memory handles.
+        """
+
+        def cs_to_bytes(X: CSArray | CSMatrix | BackedSparseMatrix) -> int:
             return int(X.data.nbytes + X.indptr.nbytes + X.indices.nbytes)
 
         def get_size(X: RWAble) -> int:
@@ -527,7 +560,7 @@ class AnnData:  # noqa: PLW1641
                 return int(np.array(X.shape).prod() * X.dtype.itemsize)
             elif isinstance(X, BaseCompressedSparseDataset) and with_disk:
                 return cs_to_bytes(X._to_backed())
-            elif issparse(X):
+            elif isinstance(X, CSMatrix | CSArray):
                 return cs_to_bytes(X)
             elif isinstance(X, dict | MutableMapping):
                 return sum(get_size(v) for v in X.values())
@@ -535,14 +568,14 @@ class AnnData:  # noqa: PLW1641
                 return X.__sizeof__()
 
         def fold_size(
-            elem: _XDataType | AxisStorable | pd.DataFrame | XDataset,
+            elem: Storable | XDataset | Raw,
             *,
-            accumulate: dict[str, int],
-            attr_name: str | None,  # TODO: type
-        ):
+            accumulate: defaultdict[str, int],
+            attr_name: AnnDataElem,
+        ) -> defaultdict[str, int]:
             if elem is None:
                 size = 0
-            elif elem is self.raw:
+            elif isinstance(elem, Raw):
                 size = (
                     get_size(elem.X)
                     + get_size(elem.var)
@@ -563,7 +596,9 @@ class AnnData:  # noqa: PLW1641
         backed_at = f" backed at {str(self.filename)!r}" if self.isbacked else ""
         descr = f"AnnData object with n_obs × n_vars = {n_obs} × {n_vars}{backed_at}"
         for attr_name, elem in iter_outer(self):
-            if attr_name not in {"raw", "X"}:
+            if attr_name not in {"raw", "X"} and isinstance(
+                elem, pd.DataFrame | Mapping
+            ):
                 keys = elem.keys()
                 if len(keys) > 0:
                     line = f"\n    {attr_name}: {str(list(keys))[1:-1]}"
@@ -578,8 +613,7 @@ class AnnData:  # noqa: PLW1641
         else:
             return self._gen_repr(self.n_obs, self.n_vars)
 
-    def __eq__(self, other):
-        """Equality testing"""
+    def __eq__(self, other: object) -> bool:
         msg = (
             "Equality comparisons are not supported for AnnData objects, "
             "instead compare the desired attributes."
@@ -592,30 +626,32 @@ class AnnData:  # noqa: PLW1641
         return self.n_obs, self.n_vars
 
     @property
-    def X(self) -> _XDataType | None:
+    def X(self) -> AlignedArray | None:
         """Data matrix of shape :attr:`n_obs` × :attr:`n_vars`."""
         if self.isbacked:
             if not self.file.is_open:
                 self.file.open()
-            X = self.file["X"]
-            if isinstance(X, h5py.Group):
-                X = sparse_dataset(X)
+            X = _on_disk_x(self.file["X"])
             # This is so that we can index into a backed dense dataset with
             # indices that aren’t strictly increasing
-            if self.is_view:
-                return _subset(X, (self._oidx, self._vidx))
+            oidx, vidx = self._oidx, self._vidx
+            if oidx is not None and vidx is not None:  # i.e. `self.is_view`
+                return _subset(X, (oidx, vidx))
             return X
-        elif self.is_view and self._adata_ref.X is None:
-            return None
-        elif self.is_view:
+        elif (adata_ref := self._adata_ref) is not None:  # i.e. `self.is_view`
+            if adata_ref.X is None:
+                return None
+            oidx, vidx = self._oidx, self._vidx
+            assert oidx is not None
+            assert vidx is not None
             return as_view(
-                _subset(self._adata_ref.X, (self._oidx, self._vidx)),
+                _subset(adata_ref.X, (oidx, vidx)),
                 ElementRef(self, "X"),
             )
         return self.layers.get(None)
 
     @X.setter
-    def X(self, value: _XDataType | None) -> None:
+    def X(self, value: AlignedArray | None) -> None:
         value = (
             coerce_array(value, name="X", allow_array_like=True)
             if value is not None
@@ -625,7 +661,7 @@ class AnnData:  # noqa: PLW1641
             msg = "The ability to set X with a scalar value will be removed in the future.  Initializing as an `np.array` with the shape of the current view."
             warn(msg, FutureWarning)
             value = np.full(self.shape, fill_value=value)
-        if hasattr(value, "shape") and value.shape[:2] != self.shape:
+        if value is not None and value.shape[:2] != self.shape:
             if len(value.shape) > 2:
                 msg = (
                     f"Cannot set `X` from an array of shape {tuple(value.shape)}: "
@@ -641,13 +677,11 @@ class AnnData:  # noqa: PLW1641
             # In-memory higher-than-2-D `X` is allowed, but the on-disk
             # AnnData spec is strict; flag it so users know early.
             warn(spec_msg, UserWarning)
-        can_set_direct_if_not_none = (
-            value is None
-            or (hasattr(value, "shape") and (self.shape == value.shape[:2]))
+        if value is not None and not (
+            self.shape == value.shape[:2]
             or (self.n_vars == 1 and self.n_obs == len(value))
             or (self.n_obs == 1 and self.n_vars == len(value))
-        )
-        if not can_set_direct_if_not_none:
+        ):
             msg = f"Data matrix has wrong shape {value.shape}, need to be {self.shape}."
             raise ValueError(msg)
         if self.is_view:
@@ -664,7 +698,7 @@ class AnnData:  # noqa: PLW1641
     def X(self) -> None:
         self.X = None
 
-    layers: AlignedMappingProperty[Layers | LayersView, str | None] = (
+    layers: AlignedMappingProperty[Layers, LayersView, str | None] = (
         AlignedMappingProperty(Layers)
     )
     """\
@@ -694,7 +728,7 @@ class AnnData:  # noqa: PLW1641
     """
 
     @property
-    def raw(self) -> Raw:
+    def raw(self) -> Raw | None:
         """\
         Store raw version of :attr:`X` and :attr:`var` as `.raw.X` and `.raw.var`.
 
@@ -721,7 +755,7 @@ class AnnData:  # noqa: PLW1641
         return self._raw
 
     @raw.setter
-    def raw(self, value: AnnData) -> None:
+    def raw(self, value: AnnData | None) -> None:
         if value is None:
             del self.raw
             return
@@ -749,7 +783,9 @@ class AnnData:  # noqa: PLW1641
         """Number of variables/features."""
         return len(self.var_names)
 
-    def _set_dim_df(self, value: pd.DataFrame | XDataset, attr: Literal["obs", "var"]):
+    def _set_dim_df(
+        self, value: pd.DataFrame | XDataset | Dataset2D, attr: Literal["obs", "var"]
+    ):
         value = _gen_dataframe(
             value,
             [f"{attr}_names", f"{'row' if attr == 'obs' else 'col'}_names"],
@@ -763,7 +799,8 @@ class AnnData:  # noqa: PLW1641
             self._init_as_actual(self.copy())
         setattr(self, f"_{attr}", value)
         self._set_dim_index(value_idx, attr)
-        if not len(value.columns):
+        # `Dataset2D.columns` is computed from the keys, so it can’t be cast
+        if isinstance(value, pd.DataFrame) and not len(value.columns):
             value.columns = value.columns.astype(str)
 
     def _prep_dim_index(self, value, attr: str) -> pd.Index:
@@ -823,11 +860,11 @@ class AnnData:  # noqa: PLW1641
         return self._obs
 
     @obs.setter
-    def obs(self, value: pd.DataFrame | XDataset):
+    def obs(self, value: pd.DataFrame | XDataset | Dataset2D):
         self._set_dim_df(value, "obs")
 
     @obs.deleter
-    def obs(self):
+    def obs(self) -> None:
         self.obs = pd.DataFrame({}, index=self.obs_names)
 
     @property
@@ -836,7 +873,7 @@ class AnnData:  # noqa: PLW1641
         return self.obs.index
 
     @obs_names.setter
-    def obs_names(self, names: Sequence[str]):
+    def obs_names(self, names: pd.Index | Sequence[str]):
         names = self._prep_dim_index(names, "obs")
         self._set_dim_index(names, "obs")
 
@@ -846,11 +883,11 @@ class AnnData:  # noqa: PLW1641
         return self._var
 
     @var.setter
-    def var(self, value: pd.DataFrame | XDataset):
+    def var(self, value: pd.DataFrame | XDataset | Dataset2D):
         self._set_dim_df(value, "var")
 
     @var.deleter
-    def var(self):
+    def var(self) -> None:
         self.var = pd.DataFrame({}, index=self.var_names)
 
     @property
@@ -859,12 +896,12 @@ class AnnData:  # noqa: PLW1641
         return self.var.index
 
     @var_names.setter
-    def var_names(self, names: Sequence[str]):
+    def var_names(self, names: pd.Index | Sequence[str]):
         names = self._prep_dim_index(names, "var")
         self._set_dim_index(names, "var")
 
     @property
-    def uns(self) -> MutableMapping:
+    def uns(self) -> MutableMapping:  # [str, Storable]:
         """Unstructured annotation (ordered dictionary)."""
         uns = self._uns
         if self.is_view:
@@ -883,10 +920,10 @@ class AnnData:  # noqa: PLW1641
         self._uns = value
 
     @uns.deleter
-    def uns(self):
+    def uns(self) -> None:
         self.uns = OrderedDict()
 
-    obsm: AlignedMappingProperty[AxisArrays | AxisArraysView, str] = (
+    obsm: AlignedMappingProperty[AxisArrays, AxisArraysView, str] = (
         AlignedMappingProperty(AxisArrays, 0)
     )
     """\
@@ -898,7 +935,7 @@ class AnnData:  # noqa: PLW1641
     Is sliced with `data` and `obs` but behaves otherwise like a :term:`mapping`.
     """
 
-    varm: AlignedMappingProperty[AxisArrays | AxisArraysView, str] = (
+    varm: AlignedMappingProperty[AxisArrays, AxisArraysView, str] = (
         AlignedMappingProperty(AxisArrays, 1)
     )
     """\
@@ -910,7 +947,7 @@ class AnnData:  # noqa: PLW1641
     Is sliced with `data` and `var` but behaves otherwise like a :term:`mapping`.
     """
 
-    obsp: AlignedMappingProperty[PairwiseArrays | PairwiseArraysView, str] = (
+    obsp: AlignedMappingProperty[PairwiseArrays, PairwiseArraysView, str] = (
         AlignedMappingProperty(PairwiseArrays, 0)
     )
     """\
@@ -922,7 +959,7 @@ class AnnData:  # noqa: PLW1641
     Is sliced with `data` and `obs` but behaves otherwise like a :term:`mapping`.
     """
 
-    varp: AlignedMappingProperty[PairwiseArrays | PairwiseArraysView, str] = (
+    varp: AlignedMappingProperty[PairwiseArrays, PairwiseArraysView, str] = (
         AlignedMappingProperty(PairwiseArrays, 1)
     )
     """\
@@ -943,9 +980,9 @@ class AnnData:  # noqa: PLW1641
             ),
         )
     )
-    def obs_keys(self) -> list[str]:
+    def obs_keys(self) -> list[Hashable]:
         """List keys of observation annotation :attr:`obs`."""
-        return self._obs.keys().tolist()
+        return list(self._obs.keys())
 
     @deprecated(
         Deprecation(
@@ -956,9 +993,9 @@ class AnnData:  # noqa: PLW1641
             ),
         )
     )
-    def var_keys(self) -> list[str]:
+    def var_keys(self) -> list[Hashable]:
         """List keys of variable annotation :attr:`var`."""
-        return self._var.keys().tolist()
+        return list(self._var.keys())
 
     @deprecated(
         Deprecation(
@@ -1006,7 +1043,7 @@ class AnnData:  # noqa: PLW1641
     @property
     def is_view(self) -> bool:
         """`True` if object is view of another AnnData object, `False` otherwise."""
-        return self._is_view
+        return self.parent is not None
 
     @property
     def filename(self) -> Path | None:
@@ -1053,38 +1090,127 @@ class AnnData:  # noqa: PLW1641
             # Setting `X` to `None` now would raise an error because `self.isbacked`.
             self.layers.pop(None, None)
 
+    @property
+    def parent(self) -> AnnData | None:
+        """The parent AnnData object if object is a view, `None` otherwise."""
+        return self._adata_ref
+
+    @property
+    def parent_indices(self) -> tuple[_Index1DNormBase, _Index1DNormBase] | None:
+        """If object is a view, its indices relative to its parent. `None` otherwise.
+
+        Do not modify the return values! In the interest of performance, these are references
+        to the same objects used by the view, modifying them will change where the view is
+        pointing to.
+        """
+        if self.parent is None:
+            return None
+
+        def get_idx(idx):
+            if isinstance(idx, IndexManager):
+                idx = idx.get_default()
+            if isinstance(idx, np.ndarray):
+                idx = idx.view()
+                idx.flags.writeable = False
+            return idx
+
+        return tuple(get_idx(i) for i in (self._oidx, self._vidx))
+
     def _set_backed(self, attr, value):
         from .._io.utils import write_attribute
 
         write_attribute(self.file._file, attr, value)
 
     def _normalize_indices(
-        self, index: Index
+        self, index: _Index[IndexManager]
     ) -> tuple[_Index1DNorm | int | np.integer, _Index1DNorm | int | np.integer]:
         return _normalize_indices(index, self.obs_names, self.var_names)
 
     @overload
-    def __getitem__(self, index: MetaAcc) -> DataFrameLike: ...
+    def __getitem__(self, index: DFAcc) -> DataFrameLike: ...
     @overload
-    def __getitem__(self, index: MultiAcc) -> FullArray: ...
+    def __getitem__(self, index: ItemAcc) -> object: ...
     @overload
-    def __getitem__(self, index: LayerAcc | GraphAcc) -> _XDataType: ...
+    def __getitem__(self, index: LayerAcc | MultiAcc | GraphAcc) -> AlignedArray: ...
     @overload
     def __getitem__(self, index: AdRef) -> Array: ...
     @overload
-    def __getitem__(self, index: Index) -> AnnData: ...
-    def __getitem__(self, index: Index | AdRef) -> AnnData | Array | FullArray:
-        """Slice AnnData object or retrieve an array using an :class:`~anndata.acc.AdRef`."""
-        from ..acc import AdRef, MapAcc, RefAcc
+    def __getitem__(self, index: Index | AdAcc) -> AnnData: ...
+    def __getitem__(
+        self, index: Index | AdRef | RefAcc | MapAcc | AdAcc
+    ) -> AnnData | DataFrameLike | AlignedArray | Array:
+        """Slice AnnData object or retrieve an array using an accessor.
+
+        Parameters
+        ----------
+        index
+            One of
+
+            - an :type:`~anndata.typing.Index` along observations and variables,
+              returning a view of the sliced object, e.g. `adata[:, ["gene-1", "gene-2"]]`;
+            - an :class:`~anndata.acc.AdRef`, returning the referenced 1D or 2D array,
+              e.g. `adata[A.obs["cell-type"]]` or `adata[A.layers["counts"][:, "gene-1"]]`;
+            - a :term:`reference accessor`, returning the full element (see :meth:`~anndata.acc.RefAcc.get`),
+              e.g. `adata[A.obs]` or `adata[A.obsm["pca"]]`;
+            - an :class:`~anndata.acc.AdAcc`, returning the nested AnnData object it is cast from,
+              e.g. `adata[A.uns["nested"].AD]`.
+
+            Mapping accessors like `A.obsm` raise an :class:`IndexError`, as they don’t refer to an array.
+        """
+        from ..acc import AdAcc, AdRef, MapAcc, RefAcc
 
         if isinstance(index, AdRef):
             return index.acc.get(self, index.idx)
         elif isinstance(index, RefAcc):
             return index.get(self)
+        elif isinstance(index, AdAcc):
+            return index.container(self)
         elif isinstance(index, MapAcc):
             msg = f"Cannot index with {index} because this is not a path to an array-like structure."
             raise IndexError(msg)
 
+        return self._getitem(index)
+
+    def __setitem__(self, index: AdRef | RefAcc | AdAcc, value: object) -> None:
+        """Set an array or element using an accessor.
+
+        Parameters
+        ----------
+        index
+            One of
+
+            - an :class:`~anndata.acc.AdRef`, assigning into the referenced 1D or 2D array,
+              e.g. `adata[A.obs["cell-type"]] = ...` or `adata[A.layers["counts"][:, "gene-1"]] = ...`;
+            - a :term:`reference accessor`, replacing the full element (see :meth:`~anndata.acc.RefAcc.set`),
+              e.g. `adata[A.obs] = ...` or `adata[A.obsm["pca"]] = ...`;
+            - an :class:`~anndata.acc.AdAcc`, replacing the nested AnnData object it is cast from,
+              e.g. `adata[A.uns["nested"].AD] = ...`.
+        value
+            The value to assign.
+        """
+        from ..acc import NO_IDX, AdAcc, AdRef, MapAcc, RefAcc
+
+        if isinstance(index, AdRef):
+            index.acc.set(self, index.idx, value)
+        elif isinstance(index, RefAcc):
+            index.set(self, NO_IDX, value)
+        elif isinstance(index, AdAcc):
+            if index.scope is None:
+                msg = f"Cannot replace the object itself via {index!r}."
+                raise TypeError(msg)
+            if not isinstance(value, AnnDataLikeMetadataOnly):
+                msg = f"Cannot set {index!r} to {type(value).__name__}, not an AnnData-like object."
+                raise TypeError(msg)
+            index.scope.set(self, NO_IDX, value)
+        elif isinstance(index, MapAcc):
+            msg = f"Cannot index with {index} because this is not a path to an array-like structure."
+            raise IndexError(msg)
+        else:
+            msg = f"{type(self).__name__} only supports item assignment via accessors, not {index!r}."
+            raise TypeError(msg)
+
+    def _getitem(self, index: _Index[IndexManager]) -> AnnData:
+        """Like `__getitem__`, but also accepts `IndexManager` objects stored by views."""
         oidx, vidx = self._normalize_indices(index)
         return AnnData(self, oidx=oidx, vidx=vidx, asview=True)
 
@@ -1092,14 +1218,12 @@ class AnnData:  # noqa: PLW1641
     @staticmethod
     def _remove_unused_categories(
         df_full: pd.DataFrame, df_sub: pd.DataFrame, uns: dict[str, Any]
-    ):
+    ) -> None:
         for k in df_full:
             if not isinstance(df_full[k].dtype, pd.CategoricalDtype):
                 continue
             all_categories = df_full[k].cat.categories
-            # TODO: this mode is going away
-            with pd.option_context("mode.chained_assignment", None):
-                df_sub[k] = df_sub[k].cat.remove_unused_categories()
+            remove_unused_categories(df_sub, k)
             # also correct the colors...
             color_key = f"{k}_colors"
             if color_key not in uns:
@@ -1115,6 +1239,19 @@ class AnnData:  # noqa: PLW1641
                 idx = np.where(np.isin(all_categories, df_sub[k].cat.categories))[0]
                 uns[color_key] = np.array(color_vec)[(idx,)]
 
+    @_remove_unused_categories.register(Dataset2D)
+    @staticmethod
+    def _remove_unused_categories_xr(
+        df_full: Dataset2D, df_sub: Dataset2D, uns: dict[str, Any]
+    ) -> None:
+        pass  # this is handled automatically by the categorical arrays themselves i.e., they dedup upon access.
+
+    @deprecated(
+        Deprecation(
+            "0.14",
+            "Use `adata.obs[key] = adata.obs[key].cat.rename_categories(categories)` instead.",
+        )
+    )
     def rename_categories(self, key: str, categories: Sequence[Any]):
         """\
         Rename categories of annotation `key` in :attr:`obs`, :attr:`var`,
@@ -1194,12 +1331,15 @@ class AnnData:  # noqa: PLW1641
             dfs = [df]
         del df
 
-        for df in dfs:
+        for frame in dfs:
+            if not isinstance(frame, pd.DataFrame):
+                # lazy frames dedup their categories on access
+                continue
             string_cols = [
-                key for key in df.columns if infer_dtype(df[key]) == "string"
+                key for key in frame.columns if infer_dtype(frame[key]) == "string"
             ]
             for key in string_cols:
-                c = pd.Categorical(df[key])
+                c = pd.Categorical(frame[key])
                 # TODO: We should only check if non-null values are unique, but
                 # this would break cases where string columns with nulls could
                 # be written as categorical, but not as string.
@@ -1217,7 +1357,7 @@ class AnnData:  # noqa: PLW1641
                         "error message while copying or writing to disk."
                     )
                     raise RuntimeError(msg)
-                df[key] = c
+                frame[key] = c
                 logger.info(f"... storing {key!r} as categorical")
 
     _sanitize = strings_to_categoricals  # backwards compat
@@ -1261,7 +1401,7 @@ class AnnData:  # noqa: PLW1641
             )
             raise ValueError(msg)
         if any(
-            isinstance(elem, ZarrArray | BaseCompressedSparseDataset | h5py.Dataset)
+            isinstance(elem, zarr.Array | BaseCompressedSparseDataset | h5py.Dataset)
             for elem in (self.X, *self.layers.values())
         ):
             msg = "Cannot transpose anndata object that has raw zarr arrays or h5py arrays backing X or layers"
@@ -1289,8 +1429,7 @@ class AnnData:  # noqa: PLW1641
         :class:`~pandas.DataFrame`, where :attr:`obs_names` initializes the
         index, and :attr:`var_names` the columns.
 
-        * No annotations are maintained in the returned object.
-        * The data matrix is densified in case it is sparse.
+        No annotations are maintained in the returned object.
 
         Params
         ------
@@ -1308,9 +1447,7 @@ class AnnData:  # noqa: PLW1641
             raise ValueError(msg)
         else:
             X = self.X
-        if issparse(X):
-            X = X.toarray()
-        return pd.DataFrame(X, index=self.obs_names, columns=self.var_names)
+        return to_df(X, index=self.obs_names, columns=self.var_names)
 
     @deprecated(
         Deprecation(
@@ -1322,7 +1459,7 @@ class AnnData:  # noqa: PLW1641
             ),
         )
     )
-    def obs_vector(self, k: str, /, *, layer: str | None = None) -> np.ndarray:
+    def obs_vector(self, k: str, /, *, layer: str | None = None) -> Array:
         """\
         Convenience function for returning a 1 dimensional ndarray of values from :attr:`X`, :attr:`layers`\\ `[k]`, or :attr:`obs`.
 
@@ -1353,7 +1490,7 @@ class AnnData:  # noqa: PLW1641
             ),
         )
     )
-    def var_vector(self, k: str, /, *, layer: str | None = None) -> np.ndarray:
+    def var_vector(self, k: str, /, *, layer: str | None = None) -> Array:
         """\
         Convenience function for returning a 1 dimensional ndarray of values from :attr:`X`, :attr:`layers`\\ `[k]`, or :attr:`obs`.
 
@@ -1374,23 +1511,17 @@ class AnnData:  # noqa: PLW1641
         """
         return _get_vector_ambiguous(self, k, "var", layer=layer)
 
-    def _copy(
-        self, *, X: _XDataType | None | Literal["no_set_X"] = "no_set_X"
-    ) -> AnnData:
-        from ..typing import _XDataType
-
-        new = {}
+    def _copy(self, *, X: AlignedArray | Empty | None = Empty.TOKEN) -> AnnData:
+        new: dict[str, Any] = {"uns": deepcopy(self._uns)}
         for key, elem in iter_outer(self):
-            if elem is not None:
-                elem = elem.copy()
-            new[key] = elem
-            if key == "layers" and isinstance(
-                X, (*get_union_members(_XDataType), type(None))
+            # `uns` is deep-copied above, and an absent `raw` is the default
+            if not isinstance(
+                elem, pd.DataFrame | Dataset2D | Raw | AlignedMappingBase
             ):
+                continue
+            new[key] = elem.copy()
+            if key == "layers" and X is not Empty.TOKEN:
                 new[key][None] = X
-        new["uns"] = deepcopy(self._uns)
-        if self.raw is not None:
-            new["raw"] = self.raw.copy()
         return AnnData(**new)
 
     @old_positionals("copy")
@@ -1411,14 +1542,14 @@ class AnnData:  # noqa: PLW1641
             backed = anndata.io.read_h5ad("file.h5ad", backed="r")
             mem = backed[backed.obs["cluster"] == "a", :].to_memory()
         """
-        new = {}
+        new: dict[str, Any] = {}
         for attr_name, attr in iter_outer(self):
             if attr is not None:
-                if attr is self.raw:
+                if isinstance(attr, Raw):
                     new["raw"] = {
-                        "X": to_memory(self.raw.X, copy=copy),
-                        "var": to_memory(self.raw.var, copy=copy),
-                        "varm": to_memory(self.raw.varm, copy=copy),
+                        "X": to_memory(attr.X, copy=copy),
+                        "var": to_memory(attr.var, copy=copy),
+                        "varm": to_memory(attr.varm, copy=copy),
                     }
                 else:
                     new[attr_name] = to_memory(attr, copy=copy)
@@ -1434,12 +1565,12 @@ class AnnData:  # noqa: PLW1641
             if isinstance(elem, MutableMapping):
                 return accumulate or any(
                     isinstance(
-                        v, ZarrArray | BaseCompressedSparseDataset | h5py.Dataset
+                        v, zarr.Array | BaseCompressedSparseDataset | h5py.Dataset
                     )
                     for v in elem.values()
                 )
             return accumulate or isinstance(
-                elem, ZarrArray | BaseCompressedSparseDataset | h5py.Dataset
+                elem, zarr.Array | BaseCompressedSparseDataset | h5py.Dataset
             )
 
         return self._reduce(predicate, init=False)
@@ -1465,12 +1596,7 @@ class AnnData:  # noqa: PLW1641
             write_h5ad(filename, self)
             return read_h5ad(filename, backed=mode)
 
-    def _reduce[T](
-        self,
-        func: ReduceFunc[T],
-        *,
-        init: T,
-    ) -> T:
+    def _reduce[R](self, func: ReduceFunc[R, AnnDataElem], *, init: R) -> R:
         """Accumulate a value starting from init by iterating over the parent "elems"of the AnnData object i.e., raw, obs, varp etc.
 
         Parameters
@@ -1489,13 +1615,21 @@ class AnnData:  # noqa: PLW1641
             accumulate = func(attr, accumulate=accumulate, attr_name=attr_name)
         return accumulate
 
-    def unwriteable(self, *, store_type: Literal["h5", "zarr"] | None = None) -> bool:
+    def unwriteable(
+        self,
+        *,
+        store_type: Literal["h5", "zarr"] | None = None,
+        compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
+    ) -> bool:
         """Whether or not an `AnnData` object can be written to disk for a given store type.
 
         Parameters
         ----------
         store_type
             Which backing store - `None` indicates that it can be writeable to either.
+        compat
+            Which anndata python package version’s write behavior to check against,
+            see :class:`~anndata.WriteCompat`.
 
         Returns
         -------
@@ -1504,7 +1638,7 @@ class AnnData:  # noqa: PLW1641
             this new type's evaluation as a boolean will not change from the current behavior i.e.,
             `bool(adata.unwriteable())` will always evaluate the same.
         """
-
+        compat = WriteFeatures(compat)
         if _non_2d_message(self.X, name="X") is not None:
             return True
         for value in self.layers.values():
@@ -1512,15 +1646,12 @@ class AnnData:  # noqa: PLW1641
                 return True
 
         from anndata._io.specs.registry import _REGISTRY
+        from anndata.acc import AdAcc, AdRef, RefAcc
 
-        writeable_elems = {
-            src_type
-            for (dest_type, src_type, __) in _REGISTRY.write
-            if store_type is None or store_type in dest_type.__module__
-        }
+        writeable_elems = _REGISTRY.writeable_types(compat, store_type)
 
         def predicate(  # noqa: PLR0911
-            elem: RWAble,
+            elem: RWAble | Raw,
             *,
             accumulate: bool,
             attr_name: AnnDataElem | None = None,
@@ -1528,12 +1659,14 @@ class AnnData:  # noqa: PLW1641
             if elem is None:
                 return accumulate
             if isinstance(elem, AnnData):
-                return accumulate or elem.unwriteable(store_type=store_type)
+                return accumulate or elem.unwriteable(
+                    store_type=store_type, compat=compat
+                )
             if isinstance(elem, pd.Categorical):
                 return accumulate or predicate(elem.categories, accumulate=accumulate)
             if isinstance(elem, pd.Series | pd.Index):
                 # matches behavior in methods.py
-                return accumulate or predicate(elem._values, accumulate=accumulate)
+                return accumulate or predicate(elem.values, accumulate=accumulate)
             if isinstance(elem, AwkArray):
                 import awkward as ak
 
@@ -1541,32 +1674,42 @@ class AnnData:  # noqa: PLW1641
                 return accumulate or any(
                     predicate(v, accumulate=accumulate) for v in container[2].values()
                 )
-            if attr_name == "raw":
+            if isinstance(elem, Raw):
                 return (
                     accumulate
                     or any(
-                        predicate(e[attr], accumulate=accumulate)
-                        for e in [elem.var, elem.varm]
-                        for attr in e
+                        predicate(elem.var[col], accumulate=accumulate)
+                        for col in elem.var.columns
+                    )
+                    or any(
+                        predicate(v, accumulate=accumulate) for v in elem.varm.values()
                     )
                     or predicate(elem.X, accumulate=accumulate)
                 )
-            if attr_name in {
-                "obs",
-                "obsm",
-                "varm",
-                "var",
-                "layers",
-                "varp",
-                "obsp",
-                "uns",
-            } or isinstance(elem, pd.DataFrame | XDataset | MutableMapping):
+            if isinstance(elem, pd.DataFrame):
                 accumulate = accumulate or any(
-                    predicate(elem[k], accumulate=accumulate) for k in elem
+                    predicate(elem[col], accumulate=accumulate) for col in elem.columns
                 )
-                if isinstance(elem, pd.DataFrame):
-                    return accumulate or predicate(elem.index, accumulate=accumulate)
-                return accumulate
+                return accumulate or predicate(elem.index, accumulate=accumulate)
+            if isinstance(elem, XDataset | Mapping):
+                return accumulate or any(
+                    predicate(v, accumulate=accumulate) for v in elem.values()
+                )
+            if isinstance(elem, AdRef | RefAcc | AdAcc):
+                # subclasses use their base’s writer, which needs a known project
+                if accumulate or not any(
+                    isinstance(elem, t)
+                    for t in (AdRef, RefAcc, AdAcc)
+                    if t in writeable_elems
+                ):
+                    return True
+                from anndata.acc._entry_points import to_json
+
+                try:
+                    to_json(elem)
+                except (TypeError, ValueError, LookupError):
+                    return True
+                return False
             return (
                 (accumulate or type(elem) not in writeable_elems)
                 if not isinstance(elem, SupportsArrayApiBase)
@@ -1590,35 +1733,32 @@ class AnnData:  # noqa: PLW1641
     def _check_uniqueness(self) -> None:
         if (
             settings.restrict_index_types
-            and self.obs.index[~self.obs.index.isna()].has_duplicates
+            and _IndexCache(self.obs.index).has_duplicates()
         ):
             utils.warn_names_duplicates("obs")
         if (
             settings.restrict_index_types
-            and self.var.index[~self.var.index.isna()].has_duplicates
+            and _IndexCache(self.var.index).has_duplicates()
         ):
             utils.warn_names_duplicates("var")
 
-    def __contains__(self, key: AdRef | RefAcc | MapAcc) -> bool:
-        """Check if array is in AnnData.
+    def __contains__(self, key: AdRef | RefAcc | MapAcc | AdAcc) -> bool:
+        """Check if array is in AnnData via its path as an accessor.
 
         When passed a :class:`~anndata.acc.MapAcc`,
         it will check if the referenced map has any entries,
         e.g. `A.obsm in adata` will return `True` if `adata.obsm` is not empty.
+
+        Parameters
+        ----------
+        key
+            An accessor pointing to an array that might or might not be in `self`.
+
         """
-        from ..acc import AdRef, GraphMapAcc, LayerMapAcc, MapAcc, MultiMapAcc, RefAcc
+        from ..acc import AdAcc, AdRef, MapAcc, RefAcc
 
         match key:
-            case LayerMapAcc():
-                return bool(self.layers)
-            case MultiMapAcc():
-                return bool(getattr(self, f"{key.dim}m"))
-            case GraphMapAcc():
-                return bool(getattr(self, f"{key.dim}p"))
-            case MapAcc():  # to check MapAccs, we need to know the attribute name
-                msg = f"Unknown MapAcc subclass {type(key)}."
-                raise TypeError(msg)
-            case RefAcc():
+            case AdAcc() | MapAcc() | RefAcc():
                 return key.isin(self)
             case AdRef():
                 return key.acc.isin(self, key.idx)
@@ -1654,8 +1794,15 @@ class AnnData:  # noqa: PLW1641
         *,
         convert_strings_to_categoricals: bool = True,
         compression: Literal["gzip", "lzf"] | None = None,
-        compression_opts: int | Any = None,
+        compression_opts: int | object = None,
         as_dense: Sequence[str] = (),
+        use: AdRef
+        | RefAcc
+        | MapAcc
+        | AdAcc
+        | Sequence[AdRef | RefAcc | MapAcc | AdAcc]
+        | None = None,
+        compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
     ):
         """\
         Write `.h5ad`-formatted hdf5 file.
@@ -1720,6 +1867,13 @@ class AnnData:  # noqa: PLW1641
         as_dense
             Sparse arrays in AnnData object to write as dense. Currently only
             supports `X` and `raw/X`.
+        use
+            Only write the element(s) referenced by this accessor (or list of accessors) into an existing AnnData store,
+            e.g. `A.obs["a"]` (a single column, updating the column order), `A.obs`, `A.X`,
+            `A.layers["counts"]`, `A.layers`, `A.obsm["pca"]`, `A.obsp`, or a nested AnnData object like `A.uns["n"].AD`.
+            Lists such as `[A.X, *A.obs[["a", "b"]]]` are written together after validating all entries.
+        compat
+            Which anndata version’s write behavior to target, see :class:`~anndata.WriteCompat`.
         """
         from ..io import write_h5ad
 
@@ -1728,6 +1882,7 @@ class AnnData:  # noqa: PLW1641
             raise ValueError(msg)
         if filename is None:
             filename = self.filename
+        assert filename is not None  # `isbacked` implies a filename
 
         write_h5ad(
             Path(filename),
@@ -1736,6 +1891,8 @@ class AnnData:  # noqa: PLW1641
             compression=compression,
             compression_opts=compression_opts,
             as_dense=as_dense,
+            use=use,
+            compat=compat,
         )
         # Only reset the filename if the AnnData object now points to a complete new copy
         if self.isbacked and not self.is_view:
@@ -1797,6 +1954,13 @@ class AnnData:  # noqa: PLW1641
         chunks: tuple[int, ...] | None = None,
         convert_strings_to_categoricals: bool = True,
         consolidate_metadata: bool = True,
+        use: AdRef
+        | RefAcc
+        | MapAcc
+        | AdAcc
+        | Sequence[AdRef | RefAcc | MapAcc | AdAcc]
+        | None = None,
+        compat: WriteCompat | WriteCompatStr | WriteFeatures = WriteCompat.DEFAULT,
     ):
         """\
         Write a hierarchical Zarr array store.
@@ -1811,6 +1975,13 @@ class AnnData:  # noqa: PLW1641
             Convert string columns to categorical.
         consolidate_metadata
             Whether to consolidate the metadata of the store after writing.
+        use
+            Only write the element(s) referenced by this accessor (or list of accessors) into an existing AnnData store,
+            e.g. `A.obs["a"]` (a single column, updating the column order), `A.obs`, `A.X`,
+            `A.layers["counts"]`, `A.layers`, `A.obsm["pca"]`, `A.obsp`, or a nested AnnData object like `A.uns["n"].AD`.
+            Lists such as `[A.X, *A.obs[["a", "b"]]]` are written together after validating all entries.
+        compat
+            Which anndata version’s write behavior to target, see :class:`~anndata.WriteCompat`.
         """
         from ..io import write_zarr
 
@@ -1827,6 +1998,8 @@ class AnnData:  # noqa: PLW1641
             chunks=chunks,
             convert_strings_to_categoricals=convert_strings_to_categoricals,
             consolidate_metadata=consolidate_metadata,
+            use=use,
+            compat=compat,
         )
 
     def chunked_X(self, chunk_size: int | None = None):
@@ -1841,14 +2014,17 @@ class AnnData:  # noqa: PLW1641
         if chunk_size is None:
             # Should be some adaptive code
             chunk_size = 6000
+        if (X := self.X) is None:
+            msg = "Cannot chunk an AnnData without `X`."
+            raise ValueError(msg)
         start = 0
         n = self.n_obs
-        for _ in range(int(n // chunk_size)):
+        for _ in range(n // chunk_size):
             end = start + chunk_size
-            yield (self.X[start:end], start, end)
+            yield (X[start:end], start, end)
             start = end
         if start < n:
-            yield (self.X[start:n], start, n)
+            yield (X[start:n], start, n)
 
     @old_positionals("replace")
     def chunk_X(
@@ -1883,18 +2059,22 @@ class AnnData:  # noqa: PLW1641
             msg = "select should be int or array"
             raise ValueError(msg)
 
-        reverse = None
+        if (X := self.X) is None:
+            msg = "Cannot chunk an AnnData without `X`."
+            raise ValueError(msg)
         if self.isbacked:
             # h5py can only slice with a sorted list of unique index values
             # so random batch with indices [2, 2, 5, 3, 8, 10, 8] will fail
             # this fixes the problem
             indices, reverse = np.unique(choice, return_inverse=True)
-            selection = self.X[indices.tolist()]
-        else:
-            selection = self.X[choice]
+            # reading a backed store always yields an in-memory array
+            selection = asarray(X[indices.tolist()])
+            return selection[reverse]
 
-        selection = selection.toarray() if issparse(selection) else selection
-        return selection if reverse is None else selection[reverse]
+        selection = X[choice]
+        if isinstance(selection, CSMatrix | CSArray):
+            selection = selection.toarray()
+        return selection
 
     def _has_X(self) -> bool:
         """
@@ -1903,52 +2083,16 @@ class AnnData:  # noqa: PLW1641
         This is more efficient than trying `adata.X is None` for views, since creating
         views (at least anndata's kind) can be expensive.
         """
-        if not self.is_view:
+        if (adata_ref := self._adata_ref) is None:  # i.e. not a view
             return self.X is not None
-        else:
-            return self._adata_ref.X is not None
-
-    # --------------------------------------------------------------------------
-    # all of the following is for backwards compat
-    # --------------------------------------------------------------------------
-
-    @property
-    @deprecated(Deprecation("0.7.2", deprecation_msg("isview", "is_view")))
-    def isview(self) -> bool:
-        """Whether or not this object is a view."""
-        return self.is_view
-
-    def _clean_up_old_format(self, uns):
-        # multicolumn keys
-        # all of the rest is only for backwards compat
-        for bases in [["obs", "smp"], ["var"]]:
-            axis = bases[0]
-            for k in [f"{p}{base}_keys_multicol" for p in ["", "_"] for base in bases]:
-                if uns and k in uns:
-                    keys = list(uns[k])
-                    del uns[k]
-                    break
-            else:
-                keys = []
-            # now, for compat, fill the old multicolumn entries into obsm and varm
-            # and remove them from obs and var
-            m_attr = getattr(self, f"_{axis}m")
-            for key in keys:
-                m_attr[key] = self._get_and_delete_multicol_field(axis, key)
-
-    def _get_and_delete_multicol_field(self, a, key_multicol):
-        keys = [k for k in getattr(self, a).columns if k.startswith(key_multicol)]
-        values = getattr(self, a)[keys].values
-        getattr(self, a).drop(keys, axis=1, inplace=True)
-        return values
+        return adata_ref.X is not None
 
 
-@AnnData._remove_unused_categories.register(Dataset2D)
-@staticmethod
-def _remove_unused_categories_xr(
-    df_full: Dataset2D, df_sub: Dataset2D, uns: dict[str, Any]
-):
-    pass  # this is handled automatically by the categorical arrays themselves i.e., they dedup upon access.
+def _widen_layers_type[T](
+    m: Mapping[str, T] | Mapping[str | None, T] | None, /
+) -> Mapping[str | None, T] | None:
+    """Work around Mapping’s key type being invariant, unlike dict’s."""
+    return cast("Any", m)
 
 
 def _check_2d_shape(X):
@@ -1963,19 +2107,24 @@ def _check_2d_shape(X):
 
 
 def _infer_shape_for_axis(
-    xxx: pd.DataFrame | Mapping[str, Iterable[Any]] | None,
-    xxxm: np.ndarray | Mapping[str, Sequence[Any]] | None,
-    layers: Mapping[str, np.ndarray | sparse.spmatrix] | None,
-    xxxp: np.ndarray | Mapping[str, Sequence[Any]] | None,
+    xxx: IntoAlignedDf,
+    xxxm: IntoAlignedMapping,
+    layers: IntoLayers,
+    xxxp: IntoAlignedMapping,
     axis: Literal[0, 1],
 ) -> int | None:
     for elem in [xxx, xxxm, xxxp]:
-        if elem is not None and hasattr(elem, "shape"):
+        if (
+            elem is not None
+            and not isinstance(elem, Mapping)
+            and hasattr(elem, "shape")
+        ):
             return elem.shape[0]
-    for elem, id in zip([layers, xxxm, xxxp], ["layers", "xxxm", "xxxp"], strict=True):
-        if elem is not None:
-            elem = cast("Mapping", elem)
-            for sub_elem in elem.values():
+    for mapping, id in zip(
+        [layers, xxxm, xxxp], ["layers", "xxxm", "xxxp"], strict=True
+    ):
+        if isinstance(mapping, Mapping):
+            for sub_elem in mapping.values():
                 if hasattr(sub_elem, "shape"):
                     size = cast("int", sub_elem.shape[axis if id == "layers" else 0])
                     return size
@@ -1983,16 +2132,55 @@ def _infer_shape_for_axis(
 
 
 def _infer_shape(
-    obs: pd.DataFrame | Mapping[str, Iterable[Any]] | None = None,
-    var: pd.DataFrame | Mapping[str, Iterable[Any]] | None = None,
+    obs: IntoAlignedDf = None,
+    var: IntoAlignedDf = None,
     *,
-    obsm: np.ndarray | Mapping[str, Sequence[Any]] | None = None,
-    varm: np.ndarray | Mapping[str, Sequence[Any]] | None = None,
-    layers: Mapping[str, np.ndarray | sparse.spmatrix] | None = None,
-    obsp: np.ndarray | Mapping[str, Sequence[Any]] | None = None,
-    varp: np.ndarray | Mapping[str, Sequence[Any]] | None = None,
+    obsm: IntoAlignedMapping = None,
+    varm: IntoAlignedMapping = None,
+    layers: IntoLayers = None,
+    obsp: IntoAlignedMapping = None,
+    varp: IntoAlignedMapping = None,
 ):
     return (
         _infer_shape_for_axis(obs, obsm, layers, obsp, 0),
         _infer_shape_for_axis(var, varm, layers, varp, 1),
     )
+
+
+@_subset_dispatch.register(AnnData)
+def _subset_anndata(a: AnnData, subset_idx: SubsetIdx) -> AnnData:
+    """`AnnData` normalises its own indices, so pass them through untouched."""
+    return a._getitem(subset_idx)
+
+
+@dataclass(frozen=True, slots=True)
+class _IndexCache:
+    """Access to the private cache of a :class:`pandas.Index` (shared with its copies)."""
+
+    index: pd.Index
+
+    @property
+    def cache(self) -> dict[str, object]:
+        return vars(self.index)["_cache"]
+
+    def has_duplicates(self) -> bool:
+        if self.index.hasnans:
+            return self.index[self.index.notna()].has_duplicates
+        # keep only the answer on the index (shared with its copies), not pandas' lookup table,
+        # which costs ~90 bytes per name and slows down slicing: check a throw-away view,
+        # unless the index already has a table (slicing it would build another one)
+        cache = self.cache
+        if "is_unique" not in cache:
+            idx = self.index if "_engine" in cache else self.index[:]
+            cache["is_unique"] = idx.is_unique
+        return not cache["is_unique"]
+
+    def pass_on_unique(self, sub: pd.Index, idx: NumpyIdx1D) -> None:
+        """Mark `sub = index[idx]` as unique if `index` is known to be and `idx` can’t repeat a name.
+
+        Copies of a view then don’t have to check its names for duplicates again.
+        """
+        if (isinstance(idx, slice) or idx.dtype == bool) and self.cache.get(
+            "is_unique"
+        ):
+            _IndexCache(sub).cache["is_unique"] = True

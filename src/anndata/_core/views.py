@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from copy import deepcopy
-from functools import reduce, singledispatch, wraps
-from typing import TYPE_CHECKING, Literal
+from functools import partial, reduce, singledispatch
+from importlib.util import find_spec
+from typing import TYPE_CHECKING, Literal, overload
 
 import numpy as np
 import pandas as pd
@@ -24,16 +25,18 @@ from ..compat import (
     ZappyArray,
     has_xp,
     has_xp_base,
+    known_dim,
+    pandas_no_chained_assignment_warning,
 )
 from ..utils import warn
 from .access import ElementRef
 from .xarray import Dataset2D
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, KeysView, Sequence
-    from typing import Any, ClassVar
+    from collections.abc import Callable, Hashable, Iterable
+    from typing import ClassVar
 
-    from numpy.typing import NDArray
+    from numpy.typing import ArrayLike, NDArray
 
     from anndata import AnnData
 
@@ -67,7 +70,20 @@ def view_update(adata_view: AnnData, attr_name: str, keys: tuple[str, ...]):
     adata_view._init_as_actual(new)
 
 
-class _SetItemMixin:
+if TYPE_CHECKING:
+
+    class _SupportsSetItem:
+        def __setitem__(self, key: object, value: object) -> None: ...
+
+else:
+    _SupportsSetItem = object
+
+
+type ViewArgs = tuple["AnnData", str] | tuple["AnnData", str, tuple[str | None, ...]]
+"""`ElementRef` args; its `keys` defaults to `()`."""
+
+
+class _SetItemMixin(_SupportsSetItem):
     """\
     Class which (when values are being set) lets their parent AnnData view know,
     so it can make a copy of itself.
@@ -76,9 +92,9 @@ class _SetItemMixin:
 
     _view_args: ElementRef | None
 
-    def __setitem__(self, idx: Any, value: Any):
+    def __setitem__(self, key: object, value: object) -> None:
         if self._view_args is None:
-            super().__setitem__(idx, value)
+            super().__setitem__(key, value)
         else:
             msg = (
                 f"Trying to modify attribute `.{self._view_args.attrname}` of view, "
@@ -86,14 +102,14 @@ class _SetItemMixin:
             )
             warn(msg, ImplicitModificationWarning)
             with view_update(*self._view_args) as container:
-                container[idx] = value
+                container[key] = value
 
 
 class _ViewMixin(_SetItemMixin):
     def __init__(
         self,
         *args,
-        view_args: tuple[AnnData, str, tuple[str, ...]] | None = None,
+        view_args: ViewArgs | None = None,
         **kwargs,
     ):
         if view_args is not None:
@@ -107,14 +123,14 @@ class _ViewMixin(_SetItemMixin):
         return deepcopy(getattr(parent._adata_ref, attrname))
 
 
-_UFuncMethod = Literal["__call__", "reduce", "reduceat", "accumulate", "outer", "inner"]
+_UFuncMethod = Literal["__call__", "reduce", "reduceat", "accumulate", "outer", "at"]
 
 
 class ArrayView(_SetItemMixin, np.ndarray):
     def __new__(
         cls,
-        input_array: Sequence[Any],
-        view_args: tuple[AnnData, str, tuple[str, ...]] | None = None,
+        input_array: ArrayLike,
+        view_args: ViewArgs | None = None,
     ):
         arr = np.asanyarray(input_array).view(cls)
 
@@ -129,13 +145,16 @@ class ArrayView(_SetItemMixin, np.ndarray):
 
     def __array_ufunc__(
         self: ArrayView,
-        ufunc: Callable[..., Any],
+        ufunc: np.ufunc,
         method: _UFuncMethod,
         *inputs,
         out: tuple[np.ndarray, ...] | None = None,
         **kwargs,
-    ) -> np.ndarray:
+    ) -> np.ndarray | np.generic | tuple[np.ndarray | np.generic, ...]:
         """Makes numpy ufuncs convert all instances of views to plain arrays.
+
+        Since inputs and outputs are converted, results are already plain arrays
+        (or numpy scalars, e.g. for reductions).
 
         See https://numpy.org/devdocs/user/basics.subclassing.html#array-ufunc-for-ufuncs
         """
@@ -146,32 +165,21 @@ class ArrayView(_SetItemMixin, np.ndarray):
                 for arr in arrs
             )
 
-        if out is None:
-            outputs = (None,) * ufunc.nout
-        else:
-            out = outputs = tuple(convert_all(out))
-
-        results = super().__array_ufunc__(
+        if out is not None:
+            out = tuple(convert_all(out))
+        return super().__array_ufunc__(
             ufunc, method, *convert_all(inputs), out=out, **kwargs
         )
-        if results is NotImplemented:
-            return NotImplemented
 
-        if ufunc.nout == 1:
-            results = (results,)
-        results = tuple(
-            (np.asarray(result) if output is None else output)
-            for result, output in zip(results, outputs, strict=True)
-        )
-        return results[0] if len(results) == 1 else results
-
-    def keys(self) -> KeysView[str]:
+    def keys(self) -> tuple[str, ...]:
         # it’s a structured array
-        return self.dtype.names
+        return self.dtype.names or ()
 
-    def copy(self, order: str = "C") -> np.ndarray:
+    def copy(  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
+        self, order: Literal["K", "A", "C", "F"] | None = "C"
+    ) -> np.ndarray:
         # we want a conventional array
-        return np.array(self)
+        return np.array(self, order=order)
 
     def toarray(self) -> np.ndarray:
         return self.copy()
@@ -186,7 +194,7 @@ class DaskArrayView(_SetItemMixin, DaskArray):
     def __new__(
         cls,
         input_array: DaskArray,
-        view_args: tuple[AnnData, str, tuple[str, ...]] | None = None,
+        view_args: ViewArgs | None = None,
     ):
         arr = super().__new__(
             cls,
@@ -207,52 +215,53 @@ class DaskArrayView(_SetItemMixin, DaskArray):
         if obj is not None:
             self._view_args = getattr(obj, "_view_args", None)
 
-    def keys(self) -> KeysView[str]:
+    def keys(self) -> tuple[str, ...]:
         # it’s a structured array
-        return self.dtype.names
+        return self.dtype.names or ()
 
 
 # Unlike array views, SparseCSRMatrixView and SparseCSCMatrixView
-# do not propagate through subsetting
+# do not propagate through subsetting.
+#
+# Each `copy` below returns the unwrapped type rather than `Self`, which is what
+# https://github.com/scverse/anndata/issues/656 asks for and what
+# `test_deepcopy_subset` checks. scipy declares `copy() -> Self`, so these are
+# genuine Liskov violations that cannot be expressed — hence the ignores.
 class SparseCSRMatrixView(_ViewMixin, sparse.csr_matrix):
-    # https://github.com/scverse/anndata/issues/656
-    def copy(self) -> sparse.csr_matrix:
+    def copy(self) -> sparse.csr_matrix:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return sparse.csr_matrix(self).copy()
 
 
 class SparseCSCMatrixView(_ViewMixin, sparse.csc_matrix):
-    # https://github.com/scverse/anndata/issues/656
-    def copy(self) -> sparse.csc_matrix:
+    def copy(self) -> sparse.csc_matrix:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return sparse.csc_matrix(self).copy()
 
 
 class SparseCSRArrayView(_ViewMixin, sparse.csr_array):
-    # https://github.com/scverse/anndata/issues/656
-    def copy(self) -> sparse.csr_array:
+    def copy(self) -> sparse.csr_array:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return sparse.csr_array(self).copy()
 
 
 class SparseCSCArrayView(_ViewMixin, sparse.csc_array):
-    # https://github.com/scverse/anndata/issues/656
-    def copy(self) -> sparse.csc_array:
+    def copy(self) -> sparse.csc_array:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return sparse.csc_array(self).copy()
 
 
-class CupySparseCSRView(_ViewMixin, CupyCSRMatrix):
-    def copy(self) -> CupyCSRMatrix:
+class CupySparseCSRView(_ViewMixin, CupyCSRMatrix):  # ty: ignore[lost-keyword-for-regular-parameter]  # bases name `__setitem__`’s parameters differently; nobody passes them by keyword
+    def copy(self) -> CupyCSRMatrix:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return CupyCSRMatrix(self).copy()
 
 
-class CupySparseCSCView(_ViewMixin, CupyCSCMatrix):
-    def copy(self) -> CupyCSCMatrix:
+class CupySparseCSCView(_ViewMixin, CupyCSCMatrix):  # ty: ignore[lost-keyword-for-regular-parameter]  # bases name `__setitem__`’s parameters differently; nobody passes them by keyword
+    def copy(self) -> CupyCSCMatrix:  # ty: ignore[incompatible-method-override]  # copying a view deliberately returns the non-view base class
         return CupyCSCMatrix(self).copy()
 
 
-class CupyArrayView(_ViewMixin, CupyArray):
+class CupyArrayView(_ViewMixin, CupyArray):  # ty: ignore[lost-keyword-for-regular-parameter]  # bases name `__setitem__`’s parameters differently; nobody passes them by keyword
     def __new__(
         cls,
-        input_array: Sequence[Any],
-        view_args: tuple[AnnData, str, tuple[str, ...]] | None = None,
+        input_array: ArrayLike,
+        view_args: ViewArgs | None = None,
     ):
         import cupy as cp
 
@@ -263,10 +272,10 @@ class CupyArrayView(_ViewMixin, CupyArray):
         arr._view_args = view_args
         return arr
 
-    def copy(self) -> CupyArray:
+    def copy(self, order: Literal["C", "F", "A", "K"] = "C") -> CupyArray:
         import cupy as cp
 
-        return cp.array(self).copy()
+        return cp.array(self).copy(order)
 
 
 class DictView(_ViewMixin, dict):
@@ -276,15 +285,21 @@ class DictView(_ViewMixin, dict):
 class DataFrameView(_ViewMixin, pd.DataFrame):
     _metadata: ClassVar = ["_view_args"]
 
-    @wraps(pd.DataFrame.drop)
     def drop(self, *args, inplace: bool = False, **kw):
+        """Drop labels, as :meth:`pandas.DataFrame.drop` does.
+
+        Dropping in place initializes the parent view as an actual `AnnData`.
+        """
         if not inplace:
             return self.copy().drop(*args, **kw)
+        if self._view_args is None:
+            super().drop(*args, inplace=True, **kw)  # noqa: PD002
+            return
         with view_update(*self._view_args) as df:
-            df.drop(*args, inplace=True, **kw)
+            df.drop(*args, inplace=True, **kw)  # noqa: PD002
 
-    def __setattr__(self, key: str, value: Any):
-        if key == "index":
+    def __setattr__(self, key: str, value: object) -> None:
+        if key == "index" and self._view_args is not None:
             msg = (
                 f"Trying to modify {key} of attribute `.{self._view_args.attrname}` of view, "
                 "initializing view as actual."
@@ -296,8 +311,51 @@ class DataFrameView(_ViewMixin, pd.DataFrame):
             super().__setattr__(key, value)
 
 
+# `singledispatch` can’t carry the overloads, so they live on this thin wrapper
+@overload
+def as_view(obj: np.ndarray, view_args: ViewArgs, /) -> ArrayView: ...
+@overload
+def as_view(obj: DaskArray, view_args: ViewArgs, /) -> DaskArrayView: ...
+@overload
+def as_view(
+    obj: pd.DataFrame,
+    view_args: ViewArgs,
+    /,
+    *,
+    remove_unused_categories: bool | None = None,
+) -> DataFrameView: ...
+@overload
+def as_view(
+    obj: Dataset2D,
+    view_args: ViewArgs,
+    /,
+    *,
+    remove_unused_categories: bool | None = None,
+) -> Dataset2D: ...
+@overload
+def as_view(obj: sparse.csr_matrix, view_args: ViewArgs, /) -> SparseCSRMatrixView: ...
+@overload
+def as_view(obj: sparse.csc_matrix, view_args: ViewArgs, /) -> SparseCSCMatrixView: ...
+@overload
+def as_view(obj: sparse.csr_array, view_args: ViewArgs, /) -> SparseCSRArrayView: ...
+@overload
+def as_view(obj: sparse.csc_array, view_args: ViewArgs, /) -> SparseCSCArrayView: ...
+@overload
+def as_view(obj: dict, view_args: ViewArgs, /) -> DictView: ...
+@overload
+def as_view(obj: CupyArray, view_args: ViewArgs, /) -> CupyArrayView: ...
+@overload
+def as_view(obj: CupyCSRMatrix, view_args: ViewArgs, /) -> CupySparseCSRView: ...
+@overload
+def as_view(obj: CupyCSCMatrix, view_args: ViewArgs, /) -> CupySparseCSCView: ...
+@overload
+def as_view[T](obj: T, view_args: ViewArgs, /) -> T: ...
+def as_view(obj: object, view_args: ViewArgs, /, **kwargs: bool | None) -> object:
+    return _as_view_dispatch(obj, view_args, **kwargs)
+
+
 @singledispatch
-def as_view(obj, view_args):
+def _as_view_dispatch(obj: object, view_args: ViewArgs, /) -> object:
     if has_xp_base(obj):
         # TODO: Determine if we need some sort of specific view object for array-api, or some sort of wrapper that just warns loudly?
         # Likely not - we will just make it clear that any view-specific behavior is offloaded onto the array-api.
@@ -308,89 +366,78 @@ def as_view(obj, view_args):
         raise NotImplementedError(msg)
 
 
-@as_view.register(np.ndarray)
-def as_view_array(array, view_args):
-    return ArrayView(array, view_args=view_args)
+def remove_unused_categories(df: pd.DataFrame, col: Hashable) -> None:
+    """Remove unused categories of a categorical column in place.
+
+    Checking usage with :func:`numpy.bincount` first is much faster than always calling
+    :meth:`pandas.Series.cat.remove_unused_categories`, which sorts all codes.
+    """
+    # use the array directly: `.cat.codes` would build a new Series, which costs as much as the check
+    cat: pd.Categorical = df[col].array
+    # shift by 1 to count missing values (code -1) separately
+    counts = np.bincount(cat.codes + 1, minlength=len(cat.categories) + 1)
+    if counts[1:].all():
+        return
+    with pandas_no_chained_assignment_warning():
+        df[col] = df[col].cat.remove_unused_categories()
 
 
-@as_view.register(DaskArray)
-def as_view_dask_array(array, view_args):
-    return DaskArrayView(array, view_args=view_args)
+@_as_view_dispatch.register
+def as_view_df(
+    df: pd.DataFrame,
+    view_args: ViewArgs,
+    /,
+    *,
+    remove_unused_categories: bool | None = None,
+) -> DataFrameView:
+    if remove_unused_categories is None:
+        remove_unused_categories = settings.remove_unused_categories
+    if remove_unused_categories:
+        from .views import remove_unused_categories as ruc  # shadowed above
 
-
-@as_view.register(pd.DataFrame)
-def as_view_df(df, view_args):
-    if settings.remove_unused_categories:
         for col in df.columns:
             if isinstance(df[col].dtype, pd.CategoricalDtype):
-                # TODO: this mode is going away
-                with pd.option_context("mode.chained_assignment", None):
-                    df[col] = df[col].cat.remove_unused_categories()
-    return DataFrameView(df, view_args=view_args)
+                ruc(df, col)
+    return DataFrameView(df, view_args=view_args)  # ty: ignore[no-matching-overload]  # pandas-stubs type `DataFrame.__new__`, which doesn’t know subclasses’ `__init__` parameters
 
 
-@as_view.register(sparse.csr_matrix)
-def as_view_csr_matrix(mtx, view_args):
-    return SparseCSRMatrixView(mtx, view_args=view_args)
+def _as_view_wrap[T](
+    obj: object, view_args: ViewArgs, /, *, view_cls: Callable[..., T]
+) -> T:
+    return view_cls(obj, view_args=view_args)
 
 
-@as_view.register(sparse.csc_matrix)
-def as_view_csc_matrix(mtx, view_args):
-    return SparseCSCMatrixView(mtx, view_args=view_args)
+for _cls, _view_cls in [
+    (np.ndarray, ArrayView),
+    (DaskArray, DaskArrayView),
+    (sparse.csr_matrix, SparseCSRMatrixView),
+    (sparse.csc_matrix, SparseCSCMatrixView),
+    (sparse.csr_array, SparseCSRArrayView),
+    (sparse.csc_array, SparseCSCArrayView),
+    (dict, DictView),
+    (CupyArray, CupyArrayView),
+    (CupyCSRMatrix, CupySparseCSRView),
+    (CupyCSCMatrix, CupySparseCSCView),
+]:
+    _as_view_dispatch.register(_cls, partial(_as_view_wrap, view_cls=_view_cls))
 
 
-@as_view.register(sparse.csr_array)
-def as_view_csr_array(mtx, view_args):
-    return SparseCSRArrayView(mtx, view_args=view_args)
+# Previous code says ZappyArray works as view, but as far as I can tell they’re immutable.
+# `Dataset2D` gets `remove_unused_categories` like `pd.DataFrame`, but ignores it.
+for _cls in [ZappyArray, Dataset2D]:
+    _as_view_dispatch.register(_cls, lambda obj, view_args, /, **_: obj)
 
 
-@as_view.register(sparse.csc_array)
-def as_view_csc_array(mtx, view_args):
-    return SparseCSCArrayView(mtx, view_args=view_args)
-
-
-@as_view.register(dict)
-def as_view_dict(d, view_args):
-    return DictView(d, view_args=view_args)
-
-
-@as_view.register(ZappyArray)
-def as_view_zappy(z, view_args):
-    # Previous code says ZappyArray works as view,
-    # but as far as I can tell they’re immutable.
-    return z
-
-
-@as_view.register(CupyArray)
-def as_view_cupy(array, view_args):
-    return CupyArrayView(array, view_args=view_args)
-
-
-@as_view.register(CupyCSRMatrix)
-def as_view_cupy_csr(mtx, view_args):
-    return CupySparseCSRView(mtx, view_args=view_args)
-
-
-@as_view.register(CupyCSCMatrix)
-def as_view_cupy_csc(mtx, view_args):
-    return CupySparseCSCView(mtx, view_args=view_args)
-
-
-@as_view.register(Dataset2D)
-def _(a: Dataset2D, view_args):
-    return a
-
-
-try:
+if find_spec("awkward") or TYPE_CHECKING:
     import weakref
 
     from ..compat import awkward as ak
 
     # Registry to store weak references from AwkwardArrayViews to their parent AnnData container
-    _registry = weakref.WeakValueDictionary()
+    _registry: weakref.WeakValueDictionary[str, AnnData] = weakref.WeakValueDictionary()
     _PARAM_NAME = "_view_args"
 
-    class AwkwardArrayView(_ViewMixin, AwkArray):
+    class AwkwardArrayView(_ViewMixin, AwkArray):  # ty: ignore[lost-keyword-for-regular-parameter]  # bases name `__setitem__`’s parameters differently; nobody passes them by keyword
         @property
         def _view_args(self):
             """Override _view_args to retrieve the values from awkward arrays parameters.
@@ -419,9 +466,9 @@ try:
             array = ak.with_parameter(array, "__list__", None)
             return array
 
-    @as_view.register(AwkArray)
-    def as_view_awkarray(array, view_args):
-        parent, attrname, keys = view_args
+    @_as_view_dispatch.register
+    def as_view_awkarray(array: AwkArray, view_args: ViewArgs, /) -> AwkArray:
+        parent, attrname, keys = ElementRef(*view_args)  # ty: ignore[invalid-argument-type]  # https://github.com/astral-sh/ty/issues/5278
         parent_key = f"target-{id(parent)}"
         _registry[parent_key] = parent
         # TODO: See https://github.com/scverse/anndata/pull/647#discussion_r963494798_ for more details and
@@ -440,7 +487,7 @@ try:
 
     ak.behavior["AwkwardArrayView"] = AwkwardArrayView
 
-except ImportError:
+else:
 
     class AwkwardArrayView:
         pass
@@ -448,7 +495,7 @@ except ImportError:
 
 def _resolve_idxs(
     old: tuple[_Index1DNorm[IndexManager], _Index1DNorm[IndexManager]],
-    new: tuple[_Index1DNorm, _Index1DNorm],
+    new: tuple[_Index1DNorm[IndexManager], _Index1DNorm[IndexManager]],
     adata: AnnData,
 ) -> tuple[_Index1DNorm[IndexManager], _Index1DNorm[IndexManager]]:
     o, v = (_resolve_idx(old[i], new[i], adata.shape[i]) for i in (0, 1))
@@ -457,7 +504,7 @@ def _resolve_idxs(
 
 @singledispatch
 def _resolve_idx(
-    old: _Index1DNorm[IndexManager], new: _Index1DNorm, l: Literal[0, 1]
+    old: _Index1DNorm[IndexManager], new: _Index1DNorm[IndexManager], l: int
 ) -> _Index1DNorm[IndexManager]:
     msg = f"Unrecognized indexer of type {type(old)}"
     raise TypeError(msg)
@@ -465,13 +512,13 @@ def _resolve_idx(
 
 @_resolve_idx.register(SupportsArrayApiBase)
 def _resolve_idx_array_api(
-    old: SupportsArrayApiBase, new: _Index1DNorm, l: Literal[0, 1]
+    old: SupportsArrayApiBase, new: _Index1DNorm[IndexManager], l: int
 ) -> SupportsArrayApiBase:
     xp = old.__array_namespace__()
 
     # handle slice indexing by converting to array indices
     if isinstance(new, slice):
-        new = xp.arange(*new.indices(old.shape[0]))
+        new = xp.arange(*new.indices(known_dim(old.shape[0])))
     if not has_xp_base(new):  # pragma: no cover
         msg = "New indexer must have array api compatibility"
         raise RuntimeError(msg)
@@ -481,53 +528,60 @@ def _resolve_idx_array_api(
         raise RuntimeError(msg)
     if xp.isdtype(old.dtype, "bool"):
         if xp.isdtype(new.dtype, "bool"):
-            n = old.shape[0]
-            selected = xp.nonzero(old)[0][new]
+            n = known_dim(old.shape[0])
+            selected = xp.nonzero(old)[0][new]  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
             return xp.any(
                 xp.arange(n)[:, None] == selected[None, :],
                 axis=1,
             )
-        old = xp.where(old)[0]
-    return old[new]
+        old = xp.nonzero(old)[0]  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
+    return old[new]  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
 
 
 @_resolve_idx.register(np.ndarray)
 def _resolve_idx_ndarray(
-    old: NDArray[np.bool_] | NDArray[np.integer], new: _Index1DNorm, l: Literal[0, 1]
-) -> NDArray[np.bool_] | NDArray[np.integer]:
-    if is_bool_dtype(old) and is_bool_dtype(new):
+    old: NDArray[np.bool] | NDArray[np.integer],
+    new: _Index1DNorm[IndexManager],
+    l: int,
+) -> NDArray[np.bool] | NDArray[np.integer]:
+    if not isinstance(new, slice | np.ndarray):
+        # `old` is a numpy index, so the resolved index has to be one, too
+        new = np.asarray(new)
+    if not isinstance(new, slice) and is_bool_dtype(old) and is_bool_dtype(new):
         mask_new = np.zeros_like(old)
         mask_new[np.flatnonzero(old)[new]] = True
         return mask_new
     if is_bool_dtype(old):
-        old = np.where(old)[0]
+        old = np.flatnonzero(old)
     return old[new]
 
 
 @_resolve_idx.register(slice)
 def _resolve_idx_slice(
-    old: slice, new: _Index1DNorm, l: Literal[0, 1]
+    old: slice, new: _Index1DNorm[IndexManager], l: int
 ) -> slice | NDArray[np.integer]:
     if isinstance(new, slice):
         return _resolve_idx_slice_slice(old, new, l)
-    else:
-        return np.arange(*old.indices(l))[new]
+    if not isinstance(new, np.ndarray):
+        # `old` resolves to a numpy index, so the resolved index has to be one, too
+        new = np.asarray(new)
+    return np.arange(*old.indices(l))[new]
 
 
-def _resolve_idx_slice_slice(old: slice, new: slice, l: Literal[0, 1]) -> slice:
+def _resolve_idx_slice_slice(old: slice, new: slice, l: int) -> slice:
     r = range(*old.indices(l))[new]
     # Convert back to slice
-    start, stop, step = r.start, r.stop, r.step
+    stop: int | None = r.stop
     if len(r) == 0:
-        stop = start
-    elif stop < 0:
+        stop = r.start
+    elif r.stop < 0:
         stop = None
-    return slice(start, stop, step)
+    return slice(r.start, stop, r.step)
 
 
 @_resolve_idx.register(IndexManager)
 def _resolve_idx_index_manager(
-    old: IndexManager, new: _Index1DNorm, l: Literal[0, 1]
+    old: IndexManager, new: _Index1DNorm[IndexManager], l: int
 ) -> _Index1DNorm[IndexManager]:
     """Resolve indices when old is an IndexManager.
 
@@ -535,9 +589,6 @@ def _resolve_idx_index_manager(
     index and resolve with the array-api implementation. Device mismatch
     raises an error.
     """
-    if has_xp(new):
-        old_arr = old.get_for_array(new)
-        return IndexManager.from_array(_resolve_idx(old_arr, new, l))
-
-    resolved = _resolve_idx_ndarray(old.get_default(), new, l)
+    old_arr = old.get_for_array(new) if has_xp(new) else old.get_default()
+    resolved = _resolve_idx(old_arr, new, l)
     return IndexManager.from_array(resolved) if has_xp(resolved) else resolved

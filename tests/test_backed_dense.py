@@ -10,23 +10,19 @@ import pytest
 import zarr
 
 from anndata import AnnData
-from anndata._io.zarr import open_write_group
 from anndata.io import write_elem
-from anndata.tests.helpers import assert_equal
+from anndata.tests.helpers import assert_equal, open_store
 
 if TYPE_CHECKING:
     from pathlib import Path
-    from typing import Literal
+    from typing import Any, Literal
+
+    from zarr.storage import MemoryStore
 
 
 @pytest.fixture
-def file(tmp_path: Path, diskfmt: Literal["h5ad", "zarr"]) -> h5py.File | zarr.Group:
-    path = tmp_path / f"test.{diskfmt}"
-    if diskfmt == "zarr":
-        return open_write_group(path, mode="a")
-    if diskfmt == "h5ad":
-        return h5py.File(path, "a")
-    pytest.fail(f"Unknown diskfmt: {diskfmt}")
+def file(diskfmt_store: Path | MemoryStore) -> h5py.File | zarr.Group:
+    return open_store(diskfmt_store)
 
 
 @pytest.mark.parametrize("assign", ["init", "assign"])
@@ -36,13 +32,13 @@ def test_create_delete(
     file: h5py.File | zarr.Group,
     assign: Literal["init", "assign"],
     attr: Literal["X", "obsm", "varm", "layers"],
-):
+) -> None:
     x = np.random.randn(10, 10)
     write_elem(file, "a", x)
 
     # initialize (and if applicable, assign)
     if assign == "init":
-        kw = (
+        kw: dict[str, Any] = (
             dict(X=file["a"])
             if attr == "X"
             else {attr: dict(a=file["a"]), "shape": x.shape}
@@ -77,7 +73,9 @@ def test_create_delete(
 @pytest.mark.parametrize(
     "num_indexing_ops", [1, 2], ids=["single_index", "double_index"]
 )
-def test_assign_x_subset(file: h5py.File | zarr.Group, num_indexing_ops: Literal[1, 2]):
+def test_assign_x_subset(
+    file: h5py.File | zarr.Group, num_indexing_ops: Literal[1, 2]
+) -> None:
     x = np.ones((10, 10))
     write_elem(file, "a", x)
 

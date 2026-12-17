@@ -41,6 +41,7 @@ from anndata.tests.helpers import (
 from anndata.utils import asarray
 
 JaxArray = jnp.ndarray if jnp is not None else None
+MATRIX_PARAMS = BASE_MATRIX_PARAMS + DASK_MATRIX_PARAMS + CUPY_MATRIX_PARAMS
 
 
 if TYPE_CHECKING:
@@ -108,7 +109,7 @@ def make_idx_tuple(idx, axis):
 
 # Will call func(sparse_matrix) so these types should be sparse compatible
 # See array_type if only dense arrays are expected as input.
-@pytest.fixture(params=BASE_MATRIX_PARAMS + DASK_MATRIX_PARAMS + CUPY_MATRIX_PARAMS)
+@pytest.fixture(params=MATRIX_PARAMS)
 def array_type(request):
     return request.param
 
@@ -298,7 +299,7 @@ def test_concatenate_dense():
     assert_equal(adata.layers["Xs"], X_combined)
     assert adata.obs.columns.tolist() == ["batch"]
     assert adata.var.columns.tolist() == ["annoA", "annoB"]
-    assert adata.var.values.tolist() == [[1, 2], [2, 1]]
+    assert adata.var.to_numpy().tolist() == [[1, 2], [2, 1]]
     assert adata.obsm.keys() == {"X_1", "X_2"}
     assert adata.obsm["X_1"].tolist() == np.concatenate([X1, X1, X1]).tolist()
 
@@ -320,7 +321,7 @@ def test_concatenate_dense():
         [np.nan, 6.0, 5.0, 4.0],
     ])
     np.testing.assert_equal(adata.X, X_ref)
-    var_ma = ma.masked_invalid(adata.var.values.tolist())
+    var_ma = ma.masked_invalid(adata.var.to_numpy().tolist())
     var_ma_ref = ma.masked_invalid(
         np.array([
             [0.0, np.nan],
@@ -507,6 +508,7 @@ def test_concatenate_layers_misaligned(array_type, join_type):
     assert_equal(merged.X, merged.layers["a"])
 
 
+@pytest.mark.parametrize("array_type", MATRIX_PARAMS + helpers.DASK_CUPY_MATRIX_PARAMS)
 def test_concatenate_layers_outer(array_type, fill_val):
     # Testing that issue #368 is fixed
     a = AnnData(
@@ -670,7 +672,7 @@ def test_concatenate_sparse():
     ]
 
 
-def test_concatenate_mixed():
+def test_concatenate_mixed() -> None:
     X1 = sparse.csr_matrix(np.array([[1, 2, 0], [4, 0, 6], [0, 0, 9]]))
     X2 = sparse.csr_matrix(np.array([[0, 2, 3], [4, 0, 0], [7, 0, 9]]))
     X3 = sparse.csr_matrix(np.array([[1, 0, 3], [0, 0, 6], [0, 8, 0]]))
@@ -963,7 +965,7 @@ def test_nan_merge(axis_name, join_type, array_type):
     assert len(getattr(result_nonan, mapping_attr)) == 0
 
 
-def test_merge_unique():
+def test_merge_unique() -> None:
     from anndata._core.merge import merge_unique
 
     # Simple cases
@@ -999,7 +1001,7 @@ def test_merge_unique():
     assert merge_unique([{"a": np.ones(5)}, {"a": list(np.ones(4))}]) == {}
 
 
-def test_merge_same():
+def test_merge_same() -> None:
     from anndata._core.merge import merge_same
 
     # Same as unique for a number of cases:
@@ -1027,7 +1029,7 @@ def test_merge_same():
     )
 
 
-def test_merge_first():
+def test_merge_first() -> None:
     from anndata._core.merge import merge_first
 
     assert merge_first([{"a": "b"}, {"a": "b"}]) == {"a": "b"}
@@ -1298,7 +1300,7 @@ def test_concat_categories_from_mapping(use_xdataset, force_lazy):
     )
 
 
-def test_concat_categories_maintain_dtype():
+def test_concat_categories_maintain_dtype() -> None:
     a = AnnData(
         X=np.ones((5, 1)),
         obs=pd.DataFrame(
@@ -1337,7 +1339,7 @@ def test_concat_categories_maintain_dtype():
     assert pd.api.types.is_string_dtype(result.obs["cat_ordered"])
 
 
-def test_concat_ordered_categoricals_retained():
+def test_concat_ordered_categoricals_retained() -> None:
     a = AnnData(
         X=np.ones((5, 1)),
         obs=pd.DataFrame(
@@ -1401,7 +1403,7 @@ def test_bool_promotion():
     result = concat({"np_bool": np_bool, "b": missing}, join="outer", label="batch")
 
     assert pd.api.types.is_bool_dtype(result.obs["bool"])
-    assert pd.isnull(result.obs.loc[result.obs["batch"] == "missing", "bool"]).all()
+    assert pd.isna(result.obs.loc[result.obs["batch"] == "missing", "bool"]).all()
 
     # Check that promotion doesn't occur if it doesn't need to:
     np_bool_2 = AnnData(
@@ -1415,6 +1417,25 @@ def test_bool_promotion():
     )
 
     assert result.obs["bool"].dtype == np.dtype(bool)
+
+
+def test_bool_promotion_alt_axis(tmp_path):
+    # https://github.com/scverse/anndata/issues/1505
+    # Outer join with a union merge strategy reindexes alt-axis annotations,
+    # which promoted numpy bool columns to object and made the result unwritable.
+    a = AnnData(
+        np.ones((3, 2)),
+        var=pd.DataFrame({"bool": [True, False]}, index=["g1", "g2"]),
+    )
+    b = AnnData(
+        np.ones((3, 2)),
+        var=pd.DataFrame({"bool": [True, True]}, index=["g2", "g3"]),
+    )
+    result = concat([a, b], join="outer", merge="first")
+
+    assert pd.api.types.is_bool_dtype(result.var["bool"])
+    assert pd.isna(result.var.loc["g3", "bool"])
+    result.write_h5ad(tmp_path / "result.h5ad")
 
 
 @pytest.mark.parametrize(
@@ -1446,9 +1467,10 @@ def test_concat_names(
     cat = concat(
         [lhs, rhs], axis=axis_name, index_unique=index_unique, force_lazy=force_lazy
     )
-    assert get_annot(cat).index[~get_annot(cat).index.isna()].is_unique is expect_unique
+    idx = get_annot(cat).index
+    assert idx[idx.notna()].is_unique is expect_unique
     if with_missing:
-        assert get_annot(cat).index.isna().sum() == 10
+        assert np.count_nonzero(idx.isna()) == 10
 
 
 def axis_labels(adata: AnnData, axis: Literal[0, 1]) -> pd.Index:
@@ -1458,9 +1480,9 @@ def axis_labels(adata: AnnData, axis: Literal[0, 1]) -> pd.Index:
 def expected_shape(
     a: AnnData, b: AnnData, axis: Literal[0, 1], join: Join_T
 ) -> tuple[int, int]:
-    alt_axis = 1 - axis
+    alt_axis: Literal[0, 1] = 0 if axis == 1 else 1
     labels = partial(axis_labels, axis=alt_axis)
-    shape = [None, None]
+    shape = [0, 0]
 
     shape[axis] = a.shape[axis] + b.shape[axis]
     if join == "inner":
@@ -1470,7 +1492,7 @@ def expected_shape(
     else:
         raise ValueError()
 
-    return tuple(shape)
+    return shape[0], shape[1]
 
 
 @pytest.mark.parametrize(
@@ -1546,10 +1568,11 @@ def test_concat_size_0_axis(
             for k, result_elem in getattr(b_result, mapping_elem).items():
                 elem_name = f"{mapping_elem}/{k}"
                 # pd.concat can have unintuitive return types. is similar to numpy promotion
+                # index names of {obs,var}m dataframes are not kept in sync with {obs,var}_names
                 if isinstance(result_elem, pd.DataFrame):
                     assert_equal(
-                        getattr(b, mapping_elem)[k].astype(object),
-                        result_elem.astype(object),
+                        getattr(b, mapping_elem)[k].astype(object).rename_axis(None),
+                        result_elem.astype(object).rename_axis(None),
                         elem_name=elem_name,
                     )
                 else:
@@ -1590,7 +1613,7 @@ def test_concat_outer_aligned_mapping(elem, axis, use_xdataset, force_lazy):
     check_filled_like(result, elem_name=f"{axis}m/{elem}")
 
 
-def test_concatenate_size_0_axis():
+def test_concatenate_size_0_axis() -> None:
     # https://github.com/scverse/anndata/issues/526
 
     a = gen_adata((5, 10))
@@ -1723,7 +1746,7 @@ def test_impute_dask(axis_name):
     assert in_memory.shape[axis - 1] == 17
 
 
-def test_outer_concat_with_missing_value_for_df():
+def test_outer_concat_with_missing_value_for_df() -> None:
     # https://github.com/scverse/anndata/issues/901
     # TODO: Extend this test to cover all cases of missing values
     # TODO: Check values
@@ -1857,18 +1880,21 @@ def test_concat_dask_sparse_matches_memory(
         else (5, 10),
     )
     off_axis_idx = int(axis_name == "obs")
-    concat_axis_idx = int(axis_name == "var")
+    concat_axis_idx: Literal[0, 1] = 1 if axis_name == "var" else 0
     off_axis = "var" if axis_name == "obs" else "obs"
     axis_names_1 = [f"off_axis_{i}" for i in range(X.shape[off_axis_idx])]
     axis_names_2 = [
         f"off_axis_{i}{'_foo' if (i % 2) else ''}" for i in range(X.shape[off_axis_idx])
     ]
 
-    ad1 = AnnData(X=X, **{off_axis: pd.DataFrame(index=axis_names_1)})
-    ad2 = AnnData(X=X, **{off_axis: pd.DataFrame(index=axis_names_2)})
+    def annot(names: list[str]) -> dict[str, Any]:
+        return {off_axis: pd.DataFrame(index=names)}
 
-    ad1_dask = AnnData(X=X_dask, **{off_axis: pd.DataFrame(index=axis_names_1)})
-    ad2_dask = AnnData(X=X_dask, **{off_axis: pd.DataFrame(index=axis_names_2)})
+    ad1 = AnnData(X=X, **annot(axis_names_1))
+    ad2 = AnnData(X=X, **annot(axis_names_2))
+
+    ad1_dask = AnnData(X=X_dask, **annot(axis_names_1))
+    ad2_dask = AnnData(X=X_dask, **annot(axis_names_2))
 
     res_in_memory = concat(
         [ad1, ad2],
@@ -1887,7 +1913,14 @@ def test_concat_dask_sparse_matches_memory(
     assert_equal(res_in_memory, res_dask)
 
 
-def test_1d_concat():
+def test_1d_concat() -> None:
     adata = AnnData(np.ones((5, 20)), obsm={"1d-array": np.ones(5)})
     concated = concat([adata, adata])
     assert concated.obsm["1d-array"].shape == (10, 1)
+
+
+def test_concat_sparse_non_numeric_fill_value() -> None:
+    a = AnnData(sparse.random(3, 2, format="csr"), var=pd.DataFrame(index=["a", "b"]))
+    b = AnnData(sparse.random(3, 2, format="csr"), var=pd.DataFrame(index=["b", "c"]))
+    with pytest.raises(TypeError, match=r"only be filled with numbers"):
+        concat([a, b], join="outer", fill_value="x")

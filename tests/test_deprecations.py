@@ -24,6 +24,7 @@ def adata() -> AnnData:
         var=dict(var_names=["a", "b", "c"]),
     )
     adata.raw = adata.copy()
+    assert isinstance(adata.X, sparse.csr_matrix)
     adata.layers["x2"] = adata.X * 2
     adata.var["anno2"] = ["p1", "p2", "p3"]
     adata.X = adata.X / 2
@@ -32,9 +33,9 @@ def adata() -> AnnData:
 
 def test_get_obsvar_array_warn(adata: AnnData) -> None:
     with pytest.warns(FutureWarning):
-        adata.obs_vector("a")
+        adata.obs_vector("a")  # ty: ignore[deprecated]
     with pytest.warns(FutureWarning):
-        adata.var_vector("s1")
+        adata.var_vector("s1")  # ty: ignore[deprecated]
 
 
 def test_deprecated_write_attribute(tmp_path):
@@ -68,14 +69,14 @@ def test_warn_on_import_with_redirect(old_name: str, new_name: str, module):
         getattr(module, old_name)
 
 
-def test_warn_on_deprecated__io_module():
+def test_warn_on_deprecated__io_module() -> None:
     with pytest.warns(
         FutureWarning, match=r"Importing read_h5ad from `anndata._io` is deprecated"
     ):
         from anndata._io import read_h5ad  # noqa
 
 
-def test_warn_on_deprecated_extension_namespace():
+def test_warn_on_deprecated_extension_namespace() -> None:
     with pytest.warns(
         FutureWarning, match=r"Importing ExtensionNamespace from `types`"
     ):
@@ -91,9 +92,9 @@ def test_keys_function_warns(adata: AnnData, name) -> None:
 def test_annloader_init_warns(adata: AnnData) -> None:
     # We currently have no test env that has torch but I ran this locally.
     pytest.importorskip("torch")
-    from anndata.experimental import AnnLoader
+    from anndata.experimental import AnnLoader  # ty: ignore[deprecated]
 
     with pytest.warns(
         FutureWarning, match=r"Use .*annbatch\.Loader.* instead of .*AnnLoader.*"
     ):
-        AnnLoader(adata)
+        AnnLoader(adata)  # ty: ignore[deprecated]

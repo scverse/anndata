@@ -1,31 +1,64 @@
 from __future__ import annotations
 
 from codecs import decode
-from collections.abc import Mapping
+from contextlib import nullcontext
 from enum import Enum, auto
 from functools import partial, singledispatch
+from importlib import import_module
+from importlib.metadata import version
 from importlib.util import find_spec
-from typing import TYPE_CHECKING, overload
+from typing import TYPE_CHECKING, Protocol, cast, overload
 
 import h5py
 import numpy as np
 import pandas as pd
-import scipy.sparse
+import scipy.sparse as sps
 from legacy_api_wrap import legacy_api  # noqa: TID251
-from zarr import Array as ZarrArray  # noqa: F401
-from zarr import Group as ZarrGroup
+from packaging.version import Version
 
 from anndata.types import SupportsArrayApi, SupportsArrayApiBase
 
 from .._warnings import warn
 
 if TYPE_CHECKING:
-    from typing import Any, Self, TypeAlias, TypeGuard
+    from collections.abc import Mapping
+    from contextlib import AbstractContextManager
+    from typing import Any, LiteralString, Self, TypeAlias, TypeGuard, TypeIs
+
+    import zarr
+    from numpy.typing import NDArray
+
+    from .._core.anndata import AnnData
+    from ..typing import AlignedArray, InMemoryArray
+
+    type SparseArray[ST: np.number | np.bool] = (
+        sps.bsr_array[ST]
+        | sps.coo_array[ST]
+        | sps.csc_array[ST]
+        | sps.csr_array[ST]
+        | sps.dia_array[ST]
+        | sps.dok_array[ST]
+        | sps.lil_array[ST]
+    )
+    type SparseMatrix[ST: np.number | np.bool] = (
+        sps.bsr_matrix[ST]
+        | sps.coo_matrix[ST]
+        | sps.csc_matrix[ST]
+        | sps.csr_matrix[ST]
+        | sps.dia_matrix[ST]
+        | sps.dok_matrix[ST]
+        | sps.lil_matrix[ST]
+    )
 
 
 #############################
 # scipy sparse array comapt #
 #############################
+
+
+# runtime unions: used with `isinstance` and `singledispatch`, so no `type` statement
+CSMatrix: TypeAlias = sps.csr_matrix | sps.csc_matrix  # noqa: UP040
+CSArray: TypeAlias = sps.csr_array | sps.csc_array  # noqa: UP040
 
 
 class IndexManager:
@@ -57,7 +90,7 @@ class IndexManager:
             # (1, 0) is the default python interpreter key from __dlpack_device__ i.e., where numpy arrays live.
             # As of 2023 dlpack, it must be possible for a library to export to this, see: https://data-apis.org/array-api/latest/API_specification/generated/array_api.array.__dlpack__.html#array_api.array.__dlpack__
             # However, https://github.com/numpy/numpy/issues/20742 means we can't roundtrip jax arrays using dlpack so better to just let numpy do its thing in asarray.
-            self.add_array(np.asarray(self.get_default()))
+            self.add_array(np.asarray(self.get_default()))  # ty: ignore[invalid-argument-type]
         res = np.from_dlpack(self._manager[(1, 0)])
         return res.copy() if copy else res
 
@@ -87,22 +120,20 @@ class IndexManager:
             existing_xp = existing.__array_namespace__()
             if existing_xp is xp:
                 return existing
-            return xp.from_dlpack(existing)
-        self.add_array(xp.from_dlpack(src_arr, copy=True))
+            try:
+                return xp.from_dlpack(existing)  # ty: ignore[invalid-explicit-return]  # https://github.com/data-apis/array-api-compat/issues/485
+            except BufferError:
+                # Some old Array API implementations don’t support DLPack 1.0 (e.g. DLPACK_FLAG_BITMASK_READ_ONLY)
+                # E.g. https://github.com/jax-ml/jax/issues/40789
+                # See “Notes” at the end of https://data-apis.org/array-api/latest/API_specification/generated/array_api.array.__dlpack__.html
+                return xp.asarray(existing)  # ty: ignore[invalid-argument-type, invalid-explicit-return]  # https://github.com/data-apis/array-api-compat/issues/485
+        self.add_array(xp.from_dlpack(src_arr, copy=True))  # ty: ignore[invalid-argument-type]  # https://github.com/data-apis/array-api-compat/issues/485
         return self._manager[device]
-
-
-CSMatrix: TypeAlias = scipy.sparse.csr_matrix | scipy.sparse.csc_matrix  # noqa: UP040
-CSArray: TypeAlias = scipy.sparse.csr_array | scipy.sparse.csc_array  # noqa: UP040
 
 
 class Empty(Enum):
     TOKEN = auto()
 
-
-H5Group = h5py.Group
-H5Array = h5py.Dataset
-H5File = h5py.File
 
 # h5py recommends using .astype("T") over .asstr() when using numpy ≥2
 if TYPE_CHECKING:
@@ -133,7 +164,7 @@ else:
 
     class AwkArray:
         @staticmethod
-        def __repr__():
+        def __repr__() -> str:
             return "mock awkward.highlevel.Array"
 
 
@@ -143,17 +174,19 @@ else:
 
     class ZappyArray:
         @staticmethod
-        def __repr__():
+        def __repr__() -> str:
             return "mock zappy.base.ZappyArray"
 
 
-if TYPE_CHECKING or find_spec("dask"):
+if TYPE_CHECKING:
+    from dask.array.core import Array as DaskArray
+elif find_spec("dask"):
     from dask.array import Array as DaskArray
 else:
     DaskArray = type("Array", (), dict(__module__="dask.array"))
 
 
-if find_spec("xarray") or TYPE_CHECKING:
+if TYPE_CHECKING or find_spec("xarray"):
     import xarray
     from xarray import DataArray as XDataArray
     from xarray import Dataset as XDataset
@@ -182,6 +215,7 @@ def is_cupy_importable() -> bool:
 
 if is_cupy_importable() or TYPE_CHECKING:
     from cupy import ndarray as CupyArray
+    from cupyx.scipy.sparse import coo_matrix as CupyCOOMatrix
     from cupyx.scipy.sparse import csc_matrix as CupyCSCMatrix
     from cupyx.scipy.sparse import csr_matrix as CupyCSRMatrix
     from cupyx.scipy.sparse import spmatrix as CupySparseMatrix
@@ -195,12 +229,14 @@ if is_cupy_importable() or TYPE_CHECKING:
         da.register_chunk_type(CupyCSCMatrix)
 else:
     CupyArray = type("ndarray", (), dict(__module__="cupy"))
-    CupySparseMatrix = type("spmatrix", (), dict(__module__="cupyx.scipy.sparse"))
-    CupyCSRMatrix = type("csr_matrix", (), dict(__module__="cupyx.scipy.sparse"))
+    CupyCOOMatrix = type("coo_matrix", (), dict(__module__="cupyx.scipy.sparse"))
     CupyCSCMatrix = type("csc_matrix", (), dict(__module__="cupyx.scipy.sparse"))
+    CupyCSRMatrix = type("csr_matrix", (), dict(__module__="cupyx.scipy.sparse"))
+    CupySparseMatrix = type("spmatrix", (), dict(__module__="cupyx.scipy.sparse"))
 
 
-CupyCSMatrix = CupyCSCMatrix | CupyCSRMatrix
+# no `type` keyword so `isinstance` checking works
+CupyCSMatrix: TypeAlias = CupyCSCMatrix | CupyCSRMatrix  # noqa: UP040
 
 old_positionals = partial(legacy_api, category=FutureWarning)
 
@@ -210,23 +246,42 @@ old_positionals = partial(legacy_api, category=FutureWarning)
 #############################
 
 
+def _optional_pandas_array_type(
+    module: str, name: str
+) -> type[pd.api.extensions.ExtensionArray] | None:
+    """Look up an array class that only exists in some pandas versions."""
+    return getattr(import_module(module), name, None)
+
+
 PANDAS_STRING_ARRAY_TYPES: list[type[pd.api.extensions.ExtensionArray]] = [
-    pd.arrays.StringArray,
-    pd.arrays.ArrowStringArray,
+    typ
+    for typ in (
+        pd.arrays.StringArray,
+        pd.arrays.ArrowStringArray,
+        # these are removed in favor of the above classes: https://github.com/pandas-dev/pandas/pull/62149
+        _optional_pandas_array_type(
+            "pandas.core.arrays.string_", "StringArrayNumpySemantics"
+        ),
+        _optional_pandas_array_type(
+            "pandas.core.arrays.string_arrow", "ArrowStringArrayNumpySemantics"
+        ),
+    )
+    if typ is not None
 ]
-# these are removed in favor of the above classes: https://github.com/pandas-dev/pandas/pull/62149
-try:
-    from pandas.core.arrays.string_ import StringArrayNumpySemantics
-except ImportError:
-    pass
-else:
-    PANDAS_STRING_ARRAY_TYPES += [StringArrayNumpySemantics]
-try:
-    from pandas.core.arrays.string_arrow import ArrowStringArrayNumpySemantics
-except ImportError:
-    pass
-else:
-    PANDAS_STRING_ARRAY_TYPES += [ArrowStringArrayNumpySemantics]
+
+
+class SparseFrameAccessor(Protocol):
+    """The part of :attr:`pandas.DataFrame.sparse` we use, which pandas-stubs declares as an untyped `...`."""
+
+    def to_coo(self) -> sps.coo_matrix: ...
+
+
+def pandas_sparse(df: pd.DataFrame) -> SparseFrameAccessor:
+    """Access :attr:`pandas.DataFrame.sparse` with type information."""
+    return cast("SparseFrameAccessor", df.sparse)
+
+
+PANDAS_3 = Version(version("pandas")) >= Version("3rc0")
 
 
 @overload
@@ -245,33 +300,33 @@ def pandas_as_str(a: pd.Index | pd.Series) -> pd.Index[str] | pd.Series[str]:
 
     dtype = pd.StringDtype(na_value=a.array.dtype.na_value)
     a = a.astype(dtype)
-    return a if pd.options.future.infer_string else a.astype(object)
+    return a if PANDAS_3 or pd.options.future.infer_string else a.astype(object)
 
 
-@overload
-def _read_attr[V, T](
-    attrs: Mapping[str, V], name: str, default: Empty = Empty.TOKEN
-) -> V: ...
+def pandas_no_chained_assignment_warning() -> AbstractContextManager[object]:
+    """Silence `SettingWithCopyWarning` in pandas < 3.
 
-
-@overload
-def _read_attr[V, T](attrs: Mapping[str, V], name: str, default: T) -> V | T: ...
+    pandas 3 removed that warning, and pandas 3.1 deprecates the option.
+    """
+    if PANDAS_3:
+        return nullcontext()
+    return pd.option_context("mode.chained_assignment", None)
 
 
 @singledispatch
-def _read_attr[V, T](
+def _read_attr_dispatch[V, T](
     attrs: Mapping[str, V], name: str, default: T | Empty = Empty.TOKEN
 ) -> V | T:
     if default is Empty.TOKEN:
         return attrs[name]
     else:
-        return attrs.get(name, default=default)
+        return attrs.get(name, default)
 
 
-@_read_attr.register(h5py.AttributeManager)
+@_read_attr_dispatch.register(h5py.AttributeManager)
 def _read_attr_hdf5[T](
     attrs: h5py.AttributeManager, name: str, default: T | Empty = Empty.TOKEN
-) -> str | T:
+) -> str | list[str] | T:
     """
     Read an HDF5 attribute and perform all necessary conversions.
 
@@ -293,7 +348,30 @@ def _read_attr_hdf5[T](
         return [decode(s, "utf-8") for s in attr]
 
 
-def _from_fixed_length_strings(value):
+# `singledispatch` can’t carry the overloads, so they live on this thin wrapper
+@overload
+def _read_attr[V](
+    attrs: Mapping[str, V], name: str, default: Empty = Empty.TOKEN
+) -> V: ...
+@overload
+def _read_attr[V, T](attrs: Mapping[str, V], name: str, default: T) -> V | T: ...
+def _read_attr[V, T](
+    attrs: Mapping[str, V], name: str, default: T | Empty = Empty.TOKEN
+) -> V | T:
+    return _read_attr_dispatch(attrs, name, default)
+
+
+def _dtype_fields(
+    dtype: np.dtype,
+) -> Mapping[LiteralString, tuple[np.dtype, int] | tuple[np.dtype, int, Any]]:
+    """The fields of a structured `dtype`."""
+    if (fields := dtype.fields) is None:
+        msg = f"Expected a structured dtype, got {dtype}"
+        raise ValueError(msg)
+    return fields
+
+
+def _from_fixed_length_strings(value: NDArray[np.void]) -> NDArray[np.void]:
     """\
     Convert from fixed length strings to unicode.
 
@@ -301,7 +379,7 @@ def _from_fixed_length_strings(value):
     """
     new_dtype = []
     for dt in value.dtype.descr:
-        dt_list = list(dt)
+        dt_list: list[str | tuple[int, ...]] = list(dt)
         dt_type = dt[1]
         # could probably match better
         is_annotated = isinstance(dt_type, tuple)
@@ -338,7 +416,8 @@ def _decode_structured_array(
         dtype = arr.dtype
     # codecs.decode is 2x slower than this lambda, go figure
     decode = np.frompyfunc(lambda x: x.decode("utf-8"), 1, 1)
-    for k, (dt, _) in dtype.fields.items():
+    # fields with a title are 3-tuples, the rest are 2-tuples
+    for k, (dt, *_) in _dtype_fields(dtype).items():
         check = h5py.check_string_dtype(dt)
         if check is not None and check.encoding == "utf-8":
             decode(arr[k], out=arr[k])
@@ -356,8 +435,8 @@ def _to_fixed_length_strings(value: np.ndarray) -> np.ndarray:
     But if we didn't do this conversion, we would have to use a special codec in v2
     for objects and v3 doesn't support objects at all.  So we leave this function as-is.
     """
-    new_dtype = []
-    for dt_name, (dt_type, dt_offset) in value.dtype.fields.items():
+    new_dtype: list[tuple[str, np.dtype | tuple[str, int]]] = []
+    for dt_name, (dt_type, dt_offset, *_) in _dtype_fields(value.dtype).items():
         if dt_type.kind == "O":
             #  Assuming the objects are str
             size = max(len(x.encode()) for x in value.getfield("O", dt_offset))
@@ -369,13 +448,21 @@ def _to_fixed_length_strings(value: np.ndarray) -> np.ndarray:
 
 # TODO: This is a workaround for https://github.com/scverse/anndata/issues/874
 # See https://github.com/h5py/h5py/pull/2311#issuecomment-1734102238 for why this is done this way.
-def _require_group_write_dataframe[Group_T: ZarrGroup | h5py.Group](
-    f: Group_T, name: str, df: pd.DataFrame, *args, **kwargs
-) -> Group_T:
-    if len(df.columns) > 5_000 and isinstance(f, H5Group):
+@overload
+def _require_group_write_dataframe(
+    f: zarr.Group, name: str, df: pd.DataFrame
+) -> zarr.Group: ...
+@overload
+def _require_group_write_dataframe(
+    f: h5py.Group, name: str, df: pd.DataFrame
+) -> h5py.Group: ...
+def _require_group_write_dataframe(
+    f: zarr.Group | h5py.Group, name: str, df: pd.DataFrame
+) -> zarr.Group | h5py.Group:
+    if len(df.columns) > 5_000 and isinstance(f, h5py.Group):
         # actually 64kb is the limit, but this should be a conservative estimate
-        return f.create_group(name, *args, track_order=True, **kwargs)
-    return f.require_group(name, *args, **kwargs)
+        return f.create_group(name, track_order=True)
+    return f.require_group(name)
 
 
 #############################
@@ -383,11 +470,13 @@ def _require_group_write_dataframe[Group_T: ZarrGroup | h5py.Group](
 #############################
 
 
-def _clean_uns(adata: AnnData):  # noqa: F821
+def _clean_uns(adata: AnnData) -> None:
     """
     Compat function for when categorical keys were stored in uns.
     This used to be buggy because when storing categorical columns in obs and var with
     the same column name, only one `<colname>_categories` is retained.
+
+    Still needed for scanpy<1.13.1’s pre-0.7 `pbmc3k_processed` dataset.
     """
     k_to_delete = set()
     for cats_name, cats in adata.uns.items():
@@ -400,17 +489,17 @@ def _clean_uns(adata: AnnData):  # noqa: F821
         for ann in [adata.obs, adata.var]:
             if name not in ann:
                 continue
-            codes: np.ndarray = ann[name].values
+            codes = ann[name].to_numpy()
             # hack to maybe find the axis the categories were for
             if not np.all(codes < len(cats)):
                 continue
-            ann[name] = pd.Categorical.from_codes(codes, cats)
+            ann[name] = pd.Categorical.from_codes(codes, cats)  # ty: ignore[no-matching-overload]  # `cats` comes from `uns`, so it’s untyped
             k_to_delete.add(cats_name)
     for cats_name in k_to_delete:
         del adata.uns[cats_name]
 
 
-def _move_adj_mtx(d) -> None:
+def _move_adj_mtx(d: dict[str, Any]) -> None:  # any: old compat API
     """Read-time fix for moving adjacency matrices from uns to obsp."""
     n = d.get("uns", {}).get("neighbors", {})
     obsp = d.setdefault("obsp", {})
@@ -418,7 +507,7 @@ def _move_adj_mtx(d) -> None:
     for k in ("distances", "connectivities"):
         if (
             (k in n)
-            and isinstance(n[k], scipy.sparse.spmatrix | np.ndarray)
+            and isinstance(n[k], sps.spmatrix | np.ndarray)
             and len(n[k].shape) == 2
         ):
             msg = (
@@ -427,16 +516,6 @@ def _move_adj_mtx(d) -> None:
             )
             warn(msg, FutureWarning)
             obsp[k] = n.pop(k)
-
-
-def _find_sparse_matrices(d: Mapping, n: int, keys: tuple, paths: list):
-    """Find paths to sparse matrices with shape (n, n)."""
-    for k, v in d.items():
-        if isinstance(v, Mapping):
-            _find_sparse_matrices(v, n, (*keys, k), paths)
-        elif scipy.sparse.issparse(v) and v.shape == (n, n):
-            paths.append((*keys, k))
-    return paths
 
 
 def _transpose_by_block(dask_array: DaskArray) -> DaskArray:
@@ -454,21 +533,38 @@ def _transpose_by_block(dask_array: DaskArray) -> DaskArray:
     return da.block(block_layout.T.tolist())
 
 
-def _safe_transpose(x):
+def _safe_transpose(x: AlignedArray) -> InMemoryArray | XDataArray:
     """Safely transpose x
 
     This is a workaround for: https://github.com/scipy/scipy/issues/19161
     """
+    from ..typing import _is_in_memory
 
-    if isinstance(x, DaskArray) and scipy.sparse.issparse(x._meta):
+    sparse_types = sps.spmatrix | sps.sparray | CupySparseMatrix
+    if isinstance(x, DaskArray) and isinstance(x._meta, sparse_types):
         return _transpose_by_block(x)
-    else:
+    if _is_in_memory(x) or isinstance(x, XDataArray):
         return x.T
+    msg = f"Cannot transpose {type(x).__name__}, load it into memory first."
+    raise TypeError(msg)
 
 
-def has_xp_base(x) -> TypeGuard[SupportsArrayApiBase]:
+def has_xp_base(x: object) -> TypeGuard[SupportsArrayApiBase]:
     return isinstance(x, SupportsArrayApiBase)
 
 
-def has_xp(x) -> TypeGuard[SupportsArrayApi]:
+def has_xp(x: object) -> TypeGuard[SupportsArrayApi]:
     return isinstance(x, SupportsArrayApi)
+
+
+def known_dim(n: int | None) -> int:
+    """Narrow an array API dimension size, which is `None` if unknown (e.g. for lazy arrays)."""
+    if n is None:
+        msg = "Array has a dimension of unknown size, compute it first."
+        raise ValueError(msg)
+    return n
+
+
+def is_scipy_sparse(obj: object) -> TypeIs[SparseArray[Any] | SparseMatrix[Any]]:
+    # https://github.com/scipy/scipy/issues/22432#issuecomment-5205755178
+    return isinstance(obj, sps.sparray | sps.spmatrix)

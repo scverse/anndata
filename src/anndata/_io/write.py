@@ -1,24 +1,24 @@
 from __future__ import annotations
 
-import math
 from os import fspath
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
-from scipy.sparse import issparse
 from scverse_misc import Deprecation, deprecated
 
 from anndata._io.utils import no_write_dataset_2d
 
 from .._warnings import WriteWarning
-from ..compat import old_positionals
+from ..compat import CSArray, CSMatrix, _safe_transpose, old_positionals
 from ..logging import get_logger
-from ..utils import warn
+from ..utils import to_df, warn
 
 if TYPE_CHECKING:
+    from collections.abc import Hashable
     from os import PathLike
+    from typing import Any
 
     from .. import AnnData
 
@@ -33,7 +33,7 @@ def write_csvs(
     *,
     skip_data: bool = True,
     sep: str = ",",
-):
+) -> None:
     """See :meth:`~anndata.AnnData.write_csvs`."""
     dirname = Path(dirname)
     if dirname.suffix == ".csv":
@@ -51,11 +51,11 @@ def write_csvs(
         varm=adata.varm.to_df(),
     )
     if not skip_data:
-        d["X"] = pd.DataFrame(adata.X.toarray() if issparse(adata.X) else adata.X)
+        d["X"] = to_df(adata.X)
     d_write = {**d, **adata._uns}
     not_yet_raised_sparse_warning = True
     for key, value in d_write.items():
-        if issparse(value):
+        if isinstance(value, CSMatrix | CSArray):
             if not_yet_raised_sparse_warning:
                 msg = "Omitting to write sparse annotation."
                 warn(msg, WriteWarning)
@@ -66,7 +66,7 @@ def write_csvs(
             filename = dir_uns
         filename /= f"{key}.csv"
         df = value
-        if not isinstance(value, pd.DataFrame):
+        if not isinstance(df, pd.DataFrame):
             value = np.array(value)
             if np.ndim(value) == 0:
                 value = value[None]
@@ -98,14 +98,22 @@ def write_loom(
 ) -> None:
     """See :meth:`~anndata.AnnData.write_loom`."""
     filename = Path(filename)
-    row_attrs = {k: np.array(v) for k, v in adata.var.to_dict("list").items()}
+    obs, var = adata.obs, adata.var
+    # guaranteed by `@no_write_dataset_2d`
+    assert isinstance(obs, pd.DataFrame)
+    assert isinstance(var, pd.DataFrame)
+    row_attrs: dict[Hashable, Any] = {
+        k: np.array(v) for k, v in var.to_dict("list").items()
+    }
     row_names = adata.var_names
     row_dim = row_names.name if row_names.name is not None else "var_names"
-    row_attrs[row_dim] = row_names.values
-    col_attrs = {k: np.array(v) for k, v in adata.obs.to_dict("list").items()}
+    row_attrs[row_dim] = row_names.to_numpy()
+    col_attrs: dict[Hashable, Any] = {
+        k: np.array(v) for k, v in obs.to_dict("list").items()
+    }
     col_names = adata.obs_names
     col_dim = col_names.name if col_names.name is not None else "obs_names"
-    col_attrs[col_dim] = col_names.values
+    col_attrs[col_dim] = col_names.to_numpy()
 
     if adata.X is None:
         msg = "loompy does not accept empty matrices as data"
@@ -121,39 +129,14 @@ def write_loom(
             f"Use write_obsm_varm=True to export multi-dimensional annotations"
         )
 
-    layers = {"": adata.X.T}
+    layers = {"": _safe_transpose(adata.X)}
     for key, layer in adata.layers.items():
-        layers[key] = layer.T
+        if key is None:  # `.X`, already written as the unnamed main layer
+            continue
+        layers[key] = _safe_transpose(layer)
 
     from loompy import create
 
     if filename.exists():
         filename.unlink()
     create(fspath(filename), layers, row_attrs=row_attrs, col_attrs=col_attrs)
-
-
-def _get_chunk_indices(za):
-    # TODO: does zarr provide code for this?
-    """\
-    Return all the indices (coordinates) for the chunks in a zarr array,
-    even empty ones.
-    """
-    return [
-        (i, j)
-        for i in range(math.ceil(float(za.shape[0]) / za.chunks[0]))
-        for j in range(math.ceil(float(za.shape[1]) / za.chunks[1]))
-    ]
-
-
-def _write_in_zarr_chunks(za, key, value):
-    if key != "X":
-        za[:] = value  # don’t chunk metadata
-    else:
-        for ci in _get_chunk_indices(za):
-            s0, e0 = za.chunks[0] * ci[0], za.chunks[0] * (ci[0] + 1)
-            s1, e1 = za.chunks[1] * ci[1], za.chunks[1] * (ci[1] + 1)
-            print(ci, s0, e1, s1, e1)
-            if issparse(value):
-                za[s0:e0, s1:e1] = value[s0:e0, s1:e1].todense()
-            else:
-                za[s0:e0, s1:e1] = value[s0:e0, s1:e1]
