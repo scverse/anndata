@@ -387,3 +387,86 @@ def test_max_loaded_elems_chunks_sparse_x(
     )
     assert appended_rows
     assert max(appended_rows) * n_vars <= max_loaded_elems
+
+
+def test_equal_dask_array_nan_and_sparse():
+    import dask.array as da
+
+    from anndata._core.merge import equal
+
+    dense_nan_a = da.from_array(np.array([[1.0, np.nan], [np.nan, 2.0]]), chunks=(1, 2))
+    dense_nan_b = da.from_array(np.array([[1.0, np.nan], [np.nan, 2.0]]), chunks=(1, 2))
+    dense_nan_diff = da.from_array(np.array([[1.0, 0.0], [np.nan, 2.0]]), chunks=(1, 2))
+    assert equal(dense_nan_a, dense_nan_b) is True
+    assert equal(dense_nan_a, dense_nan_diff) is False
+
+    mat = sparse.csr_matrix(np.eye(4))
+    mat_diff = sparse.csr_matrix(np.eye(4) * 2)
+    for chunk_rows in (4, 2):
+        sp_a = da.from_array(mat, chunks=(chunk_rows, 4), asarray=False)
+        sp_b = da.from_array(mat.copy(), chunks=(chunk_rows, 4), asarray=False)
+        sp_diff = da.from_array(mat_diff, chunks=(chunk_rows, 4), asarray=False)
+        eq_true = equal(sp_a, sp_b)
+        eq_false = equal(sp_a, sp_diff)
+        assert type(eq_true) is bool
+        assert eq_true is True
+        assert type(eq_false) is bool
+        assert eq_false is False
+
+
+@pytest.mark.parametrize("strategy", ["same", "unique"])
+def test_concat_on_disk_pairwise_merge(
+    tmp_path, file_format, axis, join_type, strategy
+):
+    shared_idx = [f"k{i}" for i in range(4)]
+    shared_dense = np.arange(16, dtype=float).reshape(4, 4)
+    shared_sparse = sparse.csr_matrix(np.eye(4))
+
+    def make_adata(obs_names, var_names, extra_pw):
+        shape = (len(obs_names), len(var_names))
+        pw = {
+            "same_dense": shared_dense.copy(),
+            "same_sparse": shared_sparse.copy(),
+            **extra_pw,
+        }
+        return AnnData(
+            X=np.ones(shape),
+            obs=pd.DataFrame(index=obs_names),
+            var=pd.DataFrame(index=var_names),
+            obsp=pw if axis == 1 else None,
+            varp=pw if axis == 0 else None,
+        )
+
+    if axis == 0:
+        a = make_adata(
+            ["c0", "c1"],
+            shared_idx,
+            {"diff": np.ones((4, 4)), "only_a": np.full((4, 4), 3.0)},
+        )
+        b = make_adata(
+            ["c2", "c3"], ["k0", "k1", "k2", "k_extra"], {"diff": np.zeros((4, 4))}
+        )
+        b.varp["same_dense"][:, 3] = 0.0
+        b.varp["same_dense"][3, :] = 0.0
+        b.varp["same_sparse"] = sparse.csr_matrix(np.diag([1.0, 1.0, 1.0, 0.0]))
+    else:
+        a = make_adata(
+            shared_idx,
+            ["g0", "g1"],
+            {"diff": np.ones((4, 4)), "only_a": np.full((4, 4), 3.0)},
+        )
+        b = make_adata(
+            ["k0", "k1", "k2", "k_extra"], ["g2", "g3"], {"diff": np.zeros((4, 4))}
+        )
+        b.obsp["same_dense"][:, 3] = 0.0
+        b.obsp["same_dense"][3, :] = 0.0
+        b.obsp["same_sparse"] = sparse.csr_matrix(np.diag([1.0, 1.0, 1.0, 0.0]))
+
+    assert_eq_concat_on_disk(
+        [a, b],
+        tmp_path,
+        file_format,
+        axis=axis,
+        join=join_type,
+        merge_strategy=strategy,
+    )

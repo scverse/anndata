@@ -158,13 +158,29 @@ def equal_dask_array(a, b) -> bool:
         return False
     if isinstance(b, DaskArray) and tokenize(a) == tokenize(b):
         return True
-    if isinstance(a._meta, np.ndarray):
-        return da.equal(a, b, where=~(da.isnan(a) & da.isnan(b))).all().compute()
-    if a.chunksize == b.chunksize and isinstance(
-        a._meta, CupySparseMatrix | CSMatrix | CSArray
+    if isinstance(a._meta, np.ndarray) and isinstance(
+        getattr(b, "_meta", b), np.ndarray
     ):
-        # TODO: Maybe also do this in the other case?
-        return da.map_blocks(equal, a, b, drop_axis=(0, 1)).all()
+        return bool((da.equal(a, b) | (da.isnan(a) & da.isnan(b))).all().compute())
+    if (
+        isinstance(b, DaskArray)
+        and a.chunks == b.chunks
+        and isinstance(a._meta, CupySparseMatrix | CSMatrix | CSArray)
+        and isinstance(b._meta, CupySparseMatrix | CSMatrix | CSArray)
+    ):
+        return bool(
+            da
+            .map_blocks(
+                lambda x, y: np.full((1,) * a.ndim, equal(x, y)),
+                a,
+                b,
+                chunks=tuple((1,) * len(c) for c in a.chunks),
+                dtype=bool,
+                meta=np.array([], dtype=bool),
+            )
+            .all()
+            .compute()
+        )
     msg = "Misaligned chunks detected when checking for merge equality of dask arrays.  Reading full arrays into memory."
     warn(msg, UserWarning)
     return equal(a.compute(), b.compute())
