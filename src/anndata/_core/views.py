@@ -165,11 +165,28 @@ class ArrayView(_SetItemMixin, np.ndarray):
                 for arr in arrs
             )
 
-        if out is not None:
-            out = tuple(convert_all(out))
-        return super().__array_ufunc__(
-            ufunc, method, *convert_all(inputs), out=out, **kwargs
+        if out is None:
+            return super().__array_ufunc__(
+                ufunc, method, *convert_all(inputs), **kwargs
+            )
+
+        # A view can share its buffer with the parent AnnData,
+        # so write into a copy and set it back, which initializes the view as actual.
+        def is_view(arr: object) -> bool:
+            return isinstance(arr, ArrayView) and arr._view_args is not None
+
+        out_conv = tuple(o.copy() if is_view(o) else o for o in out)
+        result = super().__array_ufunc__(
+            ufunc,
+            method,
+            *convert_all(inputs),
+            out=tuple(convert_all(out_conv)),
+            **kwargs,
         )
+        for o, o_conv in zip(out, out_conv, strict=True):
+            if is_view(o):
+                o[...] = o_conv
+        return result
 
     def keys(self) -> tuple[str, ...]:
         # it’s a structured array
