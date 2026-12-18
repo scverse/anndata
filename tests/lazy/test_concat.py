@@ -13,7 +13,12 @@ import anndata as ad
 from anndata._core.file_backing import to_memory
 from anndata.experimental import read_lazy
 from anndata.experimental.backed._io import ANNDATA_ELEMS
-from anndata.tests.helpers import GEN_ADATA_NO_XARRAY_ARGS, assert_equal, gen_adata
+from anndata.tests.helpers import (
+    GEN_ADATA_NO_XARRAY_ARGS,
+    assert_equal,
+    gen_adata,
+    gen_typed_df,
+)
 
 pytestmark = pytest.mark.skipif(not find_spec("xarray"), reason="xarray not installed")
 
@@ -351,3 +356,19 @@ def test_concat_bad_mixed_types() -> None:
     orig.obsm["df"] = orig.obsm["array"]
     with pytest.raises(ValueError, match=r"Cannot concatenate a Dataset2D*"):
         ad.concat([remote, orig], join="outer")
+
+
+def test_concat_outer_string_index_not_loaded() -> None:
+    adatas = []
+    for i in range(2):
+        obs = gen_typed_df(10, pd.Index([f"cell_{i}_{j}" for j in range(10)]))
+        var = gen_typed_df(
+            6, pd.Index([f"gene_{j}_{i}" if j % 2 else f"gene_{j}" for j in range(6)])
+        )
+        adata = ad.AnnData(
+            X=np.zeros((10, 6), dtype="float32"), obs=obs, var=var, varm={"df": var}
+        )
+        adata.write_zarr(store := MemoryStore())
+        adatas.append(read_lazy(store, load_annotation_index=False))
+    result = ad.concat(adatas, join="outer")
+    assert result.shape == (20, 9)
