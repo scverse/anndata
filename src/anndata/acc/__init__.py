@@ -189,6 +189,11 @@ class MapAcc[
 ](abc.ABC):
     r"""Accessor for mapping containers."""
 
+    # Accessors are data-independent references: without an AnnData object
+    # there are no keys to iterate over. Explicitly opt out of iteration so
+    # Python doesn’t fall back to the sequence protocol via `__getitem__`.
+    __iter__ = None
+
     ref_acc_cls: type[R]
     scope: ScopeAcc | None = None
     """Accessor for the element whose `.AD` cast the mapping is in, see :attr:`anndata.acc.RefAcc.scope`."""
@@ -230,6 +235,13 @@ class RefAcc[R: AdRef, I: Hashable, D: AnnDataLikeMetadataOnly, E = object, V = 
 
     See :term:`reference accessor`\ s for all existing subclasses.
     """
+
+    # Accessors are data-independent references: without an AnnData object
+    # there is nothing to iterate over. Explicitly opt out of iteration so
+    # Python doesn’t fall back to the sequence protocol via `__getitem__`,
+    # which never raises `IndexError` for e.g. `A.obsm["k"]` (any integer
+    # column index is accepted) and would loop forever.
+    __iter__ = None
 
     _: KW_ONLY
     ref_class: type[R]
