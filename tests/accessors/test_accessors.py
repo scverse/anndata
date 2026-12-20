@@ -297,6 +297,46 @@ def test_invalid(mk_path: Callable[[Any], AdRef]) -> None:
 
 
 @pytest.mark.parametrize(
+    "acc",
+    [
+        A,
+        A.X,
+        A.layers,
+        A.layers["a"],
+        A.obs,
+        A.var,
+        A.obsm,
+        A.obsm["k"],
+        A.varm,
+        A.varm["k"],
+        A.obsp,
+        A.obsp["k"],
+        A.varp,
+        A.varp["k"],
+        A.uns,
+        A.uns["k"],
+        A.uns["k"]["j"],
+        A.obsm["df"].DF,
+        A.uns["df"].DF,
+        A.uns["n"].AD,
+        A.uns["n"].AD.obsm["k"],
+        A.obs["x"],
+        A.obsm["k"][0],
+    ],
+    ids=str,
+)
+def test_not_iterable(acc: object) -> None:
+    # Accessors are data-independent references, so there is nothing to
+    # iterate over. In particular, `list(A.obsm["k"])` must not fall back
+    # to the sequence protocol and loop forever, as `__getitem__` accepts
+    # any integer column index without raising `IndexError`.
+    with pytest.raises(TypeError, match="not iterable"):
+        iter(acc)  # ty: ignore[no-matching-overload]  # deliberately invalid
+    with pytest.raises(TypeError, match="not iterable"):
+        list(acc)
+
+
+@pytest.mark.parametrize(
     ("mk_expr", "expanded"),
     [
         pytest.param(lambda l: A.obs[l("a", "b")], [A.obs["a"], A.obs["b"]], id="obs"),
