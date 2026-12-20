@@ -333,7 +333,7 @@ def test_not_iterable(acc: object) -> None:
     with pytest.raises(TypeError, match="not iterable"):
         iter(acc)  # ty: ignore[no-matching-overload]  # deliberately invalid
     with pytest.raises(TypeError, match="not iterable"):
-        list(acc)
+        list(acc)  # ty: ignore[invalid-argument-type]  # deliberately invalid
 
 
 @pytest.mark.parametrize(
