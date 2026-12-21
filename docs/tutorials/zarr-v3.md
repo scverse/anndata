@@ -72,8 +72,11 @@ def write_sharded(group: zarr.Group, adata: ad.AnnData):
         iospec: ad.experimental.IOSpec,
     ):
         if iospec.encoding_type in {"array"}:
+            shape = getattr(elem, "shape", None)
+            if shape is None:
+                shape = (len(elem),)
             dataset_kwargs = {
-                "shards": tuple(int(2 ** (16 / len(elem.shape))) for _ in elem.shape),
+                "shards": tuple(int(2 ** (16 / len(shape))) for _ in shape),
                 **dataset_kwargs,
             }
             dataset_kwargs["chunks"] = tuple(i // 2 for i in dataset_kwargs["shards"])
