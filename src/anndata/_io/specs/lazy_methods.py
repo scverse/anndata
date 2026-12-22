@@ -25,6 +25,9 @@ if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
     from typing import Any, Final, Literal
 
+    from zarr.core.array import NDArrayLikeOrScalar
+    from zarr.core.indexing import Selection
+
     from anndata.abc import CSCDataset, CSRDataset
     from anndata.experimental.backed._lazy_arrays import CategoricalArray, MaskedArray
 
@@ -231,6 +234,61 @@ def read_h5_array(
     )
 
 
+class _RectilinearZarrArray:
+    """Proxy exposing rectilinear zarr chunk sizes via ``chunks`` for dask."""
+
+    def __init__(
+        self,
+        array: zarr.Array,
+        chunks: tuple[tuple[int, ...], ...],
+    ) -> None:
+        self._array = array
+        self.chunks = chunks
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        return self._array.shape
+
+    @property
+    def dtype(self) -> np.dtype[Any]:
+        return self._array.dtype
+
+    @property
+    def ndim(self) -> int:
+        return self._array.ndim
+
+    def __getitem__(self, key: Selection) -> NDArrayLikeOrScalar:
+        return self._array[key]
+
+
+def _normalize_zarr_chunk_sizes(
+    chunk_sizes: tuple[tuple[int, ...], ...],
+) -> tuple[tuple[int, ...], ...]:
+    # Dask rejects empty chunk tuples ("Empty tuples are not allowed in chunks"),
+    # whereas zarr's read_chunk_sizes / write_chunk_sizes return () for a 0-length axis.
+    return tuple(axis_chunks or (0,) for axis_chunks in chunk_sizes)
+
+
+def _get_zarr_array_and_chunks(
+    elem: zarr.Array,
+) -> tuple[
+    zarr.Array | _RectilinearZarrArray,
+    tuple[int, ...] | tuple[tuple[int, ...], ...],
+]:
+    try:
+        shards = getattr(elem, "shards", None)
+    except NotImplementedError:
+        rect_chunks = _normalize_zarr_chunk_sizes(elem.write_chunk_sizes)
+        return _RectilinearZarrArray(elem, rect_chunks), rect_chunks
+    if shards is not None:
+        return elem, shards
+    try:
+        return elem, elem.chunks
+    except NotImplementedError:
+        rect_chunks = _normalize_zarr_chunk_sizes(elem.read_chunk_sizes)
+        return _RectilinearZarrArray(elem, rect_chunks), rect_chunks
+
+
 @_LAZY_REGISTRY.register_read(zarr.Array, IOSpec("string-array", "0.2.0"))
 @_LAZY_REGISTRY.register_read(zarr.Array, IOSpec("array", "0.2.0"))
 def read_zarr_array(
@@ -241,16 +299,15 @@ def read_zarr_array(
 ) -> DaskArray:
     import dask.array as da
 
-    if chunks is None:
-        if hasattr(elem, "shards") and (elem.shards is not None):
-            chunks = elem.shards
-        else:
-            chunks = elem.chunks
+    array, default_chunks = _get_zarr_array_and_chunks(elem)
+    resolved_chunks = default_chunks if chunks is None else chunks
 
     if not is_gpu() or _gpu_meta():
         meta = get_ndbuffer_class().empty((0,) * elem.ndim, elem.dtype)
-        return da.from_array(elem, chunks=chunks, meta=meta.as_ndarray_like())
-    return da.from_zarr(elem, chunks=chunks)
+        return da.from_array(array, chunks=resolved_chunks, meta=meta.as_ndarray_like())
+    if isinstance(array, _RectilinearZarrArray):
+        return da.from_array(array, chunks=resolved_chunks)
+    return da.from_zarr(elem, chunks=resolved_chunks)
 
 
 def _gen_xarray_dict_iterator_from_elems(

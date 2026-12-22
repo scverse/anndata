@@ -305,3 +305,91 @@ def test_nullable_string_index_decoding(tmp_path: Path):
 
     assert obs_names == expected_obs
     assert var_names == expected_var
+
+
+@pytest.mark.zarr_io
+def test_read_elem_lazy_zarr_rectilinear_chunks() -> None:
+    """Regression test for #2793: lazy reading zarr arrays with rectilinear chunk grids."""
+    if not hasattr(zarr.Array, "read_chunk_sizes"):
+        pytest.skip("zarr version does not support rectilinear chunk grids")
+
+    expected = np.arange(20, dtype="f8").reshape(10, 2)
+    with zarr.config.set({"array.rectilinear_chunks": True}):
+        g = zarr.open_group(MemoryStore(), mode="w")
+
+        arr = g.create_array(
+            "x",
+            shape=(10, 2),
+            dtype="f8",
+            chunks=[[3, 5, 2], [2]],
+            attributes={"encoding-type": "array", "encoding-version": "0.2.0"},
+        )
+        arr[:] = expected
+
+        lazy = read_elem_lazy(g["x"])
+        assert isinstance(lazy, DaskArray)
+        assert lazy.chunks == ((3, 5, 2), (2,))
+        np.testing.assert_array_equal(lazy.compute(), expected)
+
+        lazy_rechunked = read_elem_lazy(g["x"], chunks=(5, 2))
+        assert isinstance(lazy_rechunked, DaskArray)
+        assert lazy_rechunked.chunks == ((5, 5), (2,))
+        np.testing.assert_array_equal(lazy_rechunked.compute(), expected)
+
+        sharded = g.create_array(
+            "x_sharded",
+            shape=(10, 2),
+            dtype="f8",
+            shards=[[4, 6], [2]],
+            chunks=(2, 2),
+            attributes={"encoding-type": "array", "encoding-version": "0.2.0"},
+        )
+        sharded[:] = expected
+        lazy_sharded = read_elem_lazy(g["x_sharded"])
+        assert isinstance(lazy_sharded, DaskArray)
+        assert lazy_sharded.chunks == ((4, 6), (2,))
+        np.testing.assert_array_equal(lazy_sharded.compute(), expected)
+
+        g.create_array(
+            "x_empty",
+            shape=(0, 2),
+            dtype="f8",
+            chunks=[[3], [2]],
+            attributes={"encoding-type": "array", "encoding-version": "0.2.0"},
+        )
+        lazy_empty = read_elem_lazy(g["x_empty"])
+        assert isinstance(lazy_empty, DaskArray)
+        assert lazy_empty.shape == (0, 2)
+        assert lazy_empty.chunks == ((0,), (2,))
+        assert lazy_empty.compute().shape == (0, 2)
+
+        g_cat = g.create_group(
+            "cat",
+            attributes={
+                "encoding-type": "categorical",
+                "encoding-version": "0.2.0",
+                "ordered": False,
+            },
+        )
+        g_cat.create_array("codes", shape=(10,), dtype="i1", chunks=[[3, 5, 2]])[:] = (
+            np.array([0, 1] * 5, dtype="i1")
+        )
+        g_cat.create_array("categories", data=np.array(["a", "b"], dtype=str))
+        lazy_cat = read_elem_lazy(g_cat)
+        assert lazy_cat.shape == (10,)
+
+        g_mask = g.create_group(
+            "nullable_int",
+            attributes={
+                "encoding-type": "nullable-integer",
+                "encoding-version": "0.1.0",
+            },
+        )
+        g_mask.create_array("values", shape=(10,), dtype="i8", chunks=[[3, 5, 2]])[
+            :
+        ] = np.arange(10, dtype="i8")
+        g_mask.create_array("mask", shape=(10,), dtype="bool", chunks=[[3, 5, 2]])[
+            :
+        ] = np.zeros(10, dtype="bool")
+        lazy_mask = read_elem_lazy(g_mask)
+        assert lazy_mask.shape == (10,)
