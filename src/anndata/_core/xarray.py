@@ -482,7 +482,10 @@ class IlocGetter:
 def _take_str(
     arr: np.ndarray | DaskArray, indexer: np.ndarray, fill_value: Scalar | None
 ) -> np.ndarray | DaskArray:
-    """Reindex a `StringDType` array directly: pandas would make it `object`."""
+    """Reindex a `StringDType` array directly: pandas would make it `object`.
+
+    See https://github.com/pandas-dev/pandas/issues/58503
+    """
     if not (indexer == -1).any():
         return arr[indexer]
     dtype = arr.dtype
