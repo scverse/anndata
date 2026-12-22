@@ -370,5 +370,15 @@ def test_concat_outer_string_index_not_loaded() -> None:
         )
         adata.write_zarr(store := MemoryStore())
         adatas.append(read_lazy(store, load_annotation_index=False))
-    result = ad.concat(adatas, join="outer")
+    result = ad.concat(adatas, join="outer", merge="first")
     assert result.shape == (20, 9)
+    from anndata._core.xarray import Dataset2D
+
+    assert isinstance(orig := adatas[0].varm["df"], Dataset2D)
+    assert isinstance(df := result.varm["df"], Dataset2D)
+    string_cols = {
+        col: data.dtype for col, data in orig._items() if data.dtype.kind == "T"
+    }
+    assert string_cols
+    for col, dtype in string_cols.items():
+        assert df[col].dtype == dtype

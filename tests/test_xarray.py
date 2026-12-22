@@ -153,6 +153,55 @@ def test_set_index_from_outside_dataset(dataset2d: Dataset2D) -> None:
     assert list(dataset2d.ds.coords.keys()) == [new_idx.name]
 
 
+@pytest.mark.parametrize("lazy", [False, True], ids=["numpy", "dask"])
+@pytest.mark.parametrize(
+    "na_object", [None, np.nan, pd.NA, ...], ids=["none", "nan", "pd_na", "unset"]
+)
+@pytest.mark.parametrize(
+    ("old_index", "new_index", "fill_value", "expected"),
+    [
+        pytest.param("abc", ["c", "a"], np.nan, ["c", "a"], id="no_missing"),
+        pytest.param("abc", ["a", "z"], np.nan, ["a", ...], id="na_fill"),
+        pytest.param("abc", ["a", "z"], "f", ["a", "f"], id="str_fill"),
+        pytest.param("", ["a", "z"], np.nan, [..., ...], id="empty_na_fill"),
+        pytest.param("", ["a", "z"], "f", ["f", "f"], id="empty_str_fill"),
+    ],
+)
+def test_reindex_string_dtype(
+    *,
+    lazy: bool,
+    na_object,
+    old_index: str,
+    new_index: list[str],
+    fill_value,
+    expected: list,
+) -> None:
+    """`StringDType` keeps its dtype (and laziness) when reindexed.
+
+    `StringDType()` without `na_object` can’t hold NA, so it gets promoted if needed.
+    """
+    dt = np.dtypes.StringDType(
+        **({} if na_object is ... else dict(na_object=na_object))
+    )
+    data = np.array(list(old_index), dtype=dt)
+    if lazy:
+        data = pytest.importorskip("dask.array").from_array(data, chunks=1)
+    ds = Dataset2D(XDataset({"s": ("obs", data)}, coords={"obs": list(old_index)}))
+
+    result = ds.reindex(pd.Index(new_index, name="obs"), fill_value=fill_value)["s"]
+
+    promoted = na_object is ... and ... in expected
+    expected_na = np.nan if na_object is ... else na_object
+    assert result.dtype == (np.dtypes.StringDType(na_object=np.nan) if promoted else dt)
+    assert isinstance(result.data, type(data))
+    np.testing.assert_array_equal(
+        np.asarray(result.data),
+        np.array(
+            [expected_na if e is ... else e for e in expected], dtype=result.dtype
+        ),
+    )
+
+
 @pytest.fixture
 def dataset_2d_one_column():
     return Dataset2D(
