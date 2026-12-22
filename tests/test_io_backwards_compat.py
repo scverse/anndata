@@ -76,7 +76,7 @@ def test_clean_uns_backwards_compat(
     read = getattr(ad, f"read_{diskfmt}")
 
     orig = ad.AnnData(
-        sparse.csr_matrix((3, 5), dtype=np.float32),
+        sparse.csr_array((3, 5), dtype=np.float32),
         obs=pd.DataFrame(
             {"a": pd.Categorical(list("aab")), "b": [1, 2, 3]},
             index=[f"cell_{i}" for i in range(3)],

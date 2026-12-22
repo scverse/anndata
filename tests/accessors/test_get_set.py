@@ -26,6 +26,7 @@ from anndata.compat import (
 )
 from anndata.tests.helpers import (
     DASK_CAN_SPARRAY,
+    IGNORE_SPMATRIX_DEPRECATION,
     as_cupy,
     as_dense_dask_array,
     as_sparse_dask_array,
@@ -93,7 +94,11 @@ DASK_TYPES = [
         id="da.array[sp.csr_array]",
     ),
     pytest.param(
-        as_sparse_dask_matrix, DaskArray, DaskArray, id="da.array[sp.csc_matrix]"
+        as_sparse_dask_matrix,
+        DaskArray,
+        DaskArray,
+        id="da.array[sp.csc_matrix]",
+        marks=IGNORE_SPMATRIX_DEPRECATION,
     ),
     pytest.param(
         *(lambda x: as_cupy(as_dense_dask_array(x)), DaskArray, DaskArray),
@@ -112,7 +117,13 @@ ND_TYPES = [
     pytest.param(np.asarray, np.ndarray, np.ndarray, id="np.ndarray"),
     # TODO: return 1D sparse array instead of 1D ndarray?
     pytest.param(sp.csr_array, np.ndarray, sp.csr_array, id="sp.csr_array"),
-    pytest.param(sp.csc_matrix, np.ndarray, sp.csc_matrix, id="sp.csc_matrix"),
+    pytest.param(
+        sp.csc_matrix,
+        np.ndarray,
+        sp.csc_matrix,
+        id="sp.csc_matrix",
+        marks=IGNORE_SPMATRIX_DEPRECATION,
+    ),
     pytest.param(as_cupy, CupyArray, CupyArray, marks=pytest.mark.gpu, id="cp.ndarray"),
     pytest.param(
         *(lambda x: as_cupy(sp.csr_array(x)), CupyArray, CupyCSRMatrix),

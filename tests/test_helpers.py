@@ -15,6 +15,7 @@ from anndata.tests.helpers import (
     CUPY_MATRIX_PARAMS,
     DASK_MATRIX_PARAMS,
     DEFAULT_COL_TYPES,
+    IGNORE_SPMATRIX_DEPRECATION,
     as_cupy,
     as_cupy_sparse_dask_array,
     as_dense_cupy_dask_array,
@@ -249,6 +250,7 @@ def test_assert_equal_dask_arrays() -> None:
     assert_equal(c, d)
 
 
+@IGNORE_SPMATRIX_DEPRECATION
 @pytest.mark.parametrize("attr", ["indices", "indptr"])
 def test_assert_equal_sparse_index_dtype(attr):
     """assert_equal(exact=True) should detect indptr/indices dtype mismatches."""

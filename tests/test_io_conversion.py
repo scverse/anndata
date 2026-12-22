@@ -13,14 +13,23 @@ from scipy import sparse
 
 import anndata as ad
 from anndata.compat import CSMatrix
-from anndata.tests.helpers import GEN_ADATA_NO_XARRAY_ARGS, assert_equal, gen_adata
+from anndata.tests.helpers import (
+    GEN_ADATA_NO_XARRAY_ARGS,
+    IGNORE_SPMATRIX_DEPRECATION,
+    assert_equal,
+    gen_adata,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
 @pytest.fixture(
-    params=[sparse.csr_matrix, sparse.csc_matrix, np.array],
+    params=[
+        pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        pytest.param(sparse.csc_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        np.array,
+    ],
     ids=["scipy-csr", "scipy-csc", "np-array"],
 )
 def mtx_format(request):
@@ -28,7 +37,10 @@ def mtx_format(request):
 
 
 @pytest.fixture(
-    params=[sparse.csr_matrix, sparse.csc_matrix],
+    params=[
+        pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        pytest.param(sparse.csc_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+    ],
     ids=["scipy-csr", "scipy-csc"],
 )
 def spmtx_format(request):

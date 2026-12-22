@@ -12,7 +12,7 @@ import pytest
 import zarr
 from numpy import ma
 from scipy import sparse as sp
-from scipy.sparse import csr_matrix, issparse
+from scipy.sparse import csr_array, csr_matrix, issparse
 from zarr.storage import MemoryStore
 
 import anndata as ad
@@ -419,7 +419,7 @@ def test_setting_dim_index(dim, obs_xdataset, var_xdataset):
     assert_equal(view, curr, exact=True)
 
     # test case in #459
-    fake_m = pd.DataFrame(curr.X.T, index=getattr(curr, index_attr))
+    fake_m = pd.DataFrame(index=getattr(curr, index_attr))
     getattr(curr, mapping_attr)["df2"] = fake_m
 
 
@@ -937,7 +937,7 @@ def test_create_adata_from_single_axis_elem(
 def test_transpose_errors_with_backed_arrays(
     tmp_path: Path, storage: str, *, is_sparse: bool, in_x: bool
 ):
-    adata = AnnData(X=csr_matrix(np.ones((3, 4))) if is_sparse else np.ones((3, 4)))
+    adata = AnnData(X=csr_array(np.ones((3, 4))) if is_sparse else np.ones((3, 4)))
     store = tmp_path / "test.h5ad" if storage == "h5ad" else MemoryStore()
     getattr(adata, f"write_{storage}")(store)
     f = (h5py.File if storage == "h5ad" else zarr.open)(store)

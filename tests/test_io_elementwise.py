@@ -591,7 +591,9 @@ def test_write_indptr_dtype_override(store, sparse_format):
 
 @pytest.fixture(params=["indices-data", "shape"])
 def bad_sparray(request: pytest.FixtureRequest):
-    m = sparse.random_array((100, 100), format="csr", density=0.1)
+    m = sparse.random_array(
+        (100, 100), format="csr", density=0.1, rng=np.random.default_rng()
+    )
     match request.param:
         case "indices-data":
             m.indices = np.zeros(len(m.indices) * 2, dtype=m.indices.dtype)

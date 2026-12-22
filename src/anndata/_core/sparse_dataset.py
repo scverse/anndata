@@ -256,7 +256,8 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
                 _read_dense(self.indices, s) for s in indptr_slices
             ])
         indptr = self.np_module.array(
-            list(accumulate(chain((0,), (s.stop - s.start for s in indptr_slices))))
+            list(accumulate(chain((0,), (s.stop - s.start for s in indptr_slices)))),
+            dtype=self.indptr.dtype,
         )
         return CompressedVectors.from_buffers(data, indices, indptr)
 
@@ -297,7 +298,7 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         s = slice(*_read_dense(self.indptr, slice(idx, idx + 2)))
         data = _read_dense(self.data, s)
         indices = _read_dense(self.indices, s)
-        indptr = [0, len(data)]
+        indptr = self.np_module.array([0, len(data)], dtype=self.indptr.dtype)
         return CompressedVectors.from_buffers(data, indices, indptr)
 
     def __getitem__(self, key) -> SparseMatrixType:

@@ -21,6 +21,7 @@ from anndata.compat import CSArray, CSMatrix, DaskArray
 from anndata.experimental import read_dispatched
 from anndata.tests import helpers as test_helpers
 from anndata.tests.helpers import (
+    IGNORE_SPMATRIX_DEPRECATION,
     AccessTrackingStore,
     assert_equal,
     open_store,
@@ -143,7 +144,7 @@ def test_backed_indexing_major_axis(
 ):
     """Indexing along the major axis stays out-of-core (gh-2736)."""
     csr_mem, csr_disk, csc_disk, _ = ondisk_equivalent_adata
-    assert isinstance(csr_mem.X, CSMatrix)
+    assert isinstance(csr_mem.X, CSArray)
     assert isinstance(csr_disk.X, CSRDataset)
     assert isinstance(csc_disk.X, CSCDataset)
     spy = mocker.spy(BaseCompressedSparseDataset, "to_memory")
@@ -170,7 +171,7 @@ def test_backed_indexing(
     subset_func2,
 ):
     csr_mem, csr_disk, csc_disk, dense_disk = ondisk_equivalent_adata
-    assert isinstance(csr_mem.X, CSMatrix)
+    assert isinstance(csr_mem.X, CSArray)
     assert isinstance(csc_disk.X, CSCDataset)
 
     obs_idx = subset_func(csr_mem.obs_names)
@@ -190,7 +191,7 @@ def test_backed_ellipsis_indexing(
     equivalent_ellipsis_index: tuple[slice, slice],
 ):
     csr_mem, csr_disk, csc_disk, _ = ondisk_equivalent_adata
-    assert isinstance(csr_mem.X, CSMatrix)
+    assert isinstance(csr_mem.X, CSArray)
     assert isinstance(csr_disk.X, CSRDataset)
     assert isinstance(csc_disk.X, CSCDataset)
 
@@ -316,8 +317,12 @@ def test_consecutive_bool(
 @pytest.mark.parametrize(
     ("sparse_format", "append_method"),
     [
-        pytest.param(sparse.csr_matrix, sparse.vstack),
-        pytest.param(sparse.csc_matrix, sparse.hstack),
+        pytest.param(
+            sparse.csr_matrix, sparse.vstack, marks=IGNORE_SPMATRIX_DEPRECATION
+        ),
+        pytest.param(
+            sparse.csc_matrix, sparse.hstack, marks=IGNORE_SPMATRIX_DEPRECATION
+        ),
         pytest.param(sparse.csr_array, sparse.vstack),
         pytest.param(sparse.csc_array, sparse.hstack),
     ],
@@ -358,7 +363,13 @@ def test_append_array_cache_bust(diskfmt_store: Path | MemoryStore):
         assert old_array_shapes[name] != getattr(diskmtx, f"_{name}").shape
 
 
-@pytest.mark.parametrize("sparse_format", [sparse.csr_matrix, sparse.csc_matrix])
+@pytest.mark.parametrize(
+    "sparse_format",
+    [
+        pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        pytest.param(sparse.csc_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+    ],
+)
 @pytest.mark.parametrize(
     ("subset_func", "subset_func2"),
     product(
@@ -392,8 +403,12 @@ def test_read_array(
 @pytest.mark.parametrize(
     ("sparse_format", "append_method"),
     [
-        pytest.param(sparse.csr_matrix, sparse.vstack),
-        pytest.param(sparse.csc_matrix, sparse.hstack),
+        pytest.param(
+            sparse.csr_matrix, sparse.vstack, marks=IGNORE_SPMATRIX_DEPRECATION
+        ),
+        pytest.param(
+            sparse.csc_matrix, sparse.hstack, marks=IGNORE_SPMATRIX_DEPRECATION
+        ),
     ],
 )
 def test_dataset_append_disk(
@@ -419,7 +434,13 @@ def test_dataset_append_disk(
     assert_equal(fromdisk, frommem)
 
 
-@pytest.mark.parametrize("sparse_format", [sparse.csr_matrix, sparse.csc_matrix])
+@pytest.mark.parametrize(
+    "sparse_format",
+    [
+        pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        pytest.param(sparse.csc_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+    ],
+)
 @pytest.mark.parametrize("should_cache_indptr", [True, False])
 def test_lazy_array_cache(
     sparse_format: type[CSMatrix],
@@ -497,7 +518,13 @@ def width_idx_kinds(
         yield pytest.param(idx_maj, idx_min, exp, id=id_)
 
 
-@pytest.mark.parametrize("sparse_format", [sparse.csr_matrix, sparse.csc_matrix])
+@pytest.mark.parametrize(
+    "sparse_format",
+    [
+        pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        pytest.param(sparse.csc_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+    ],
+)
 @pytest.mark.parametrize(
     ("idx_maj", "idx_min", "exp"),
     width_idx_kinds(
@@ -656,7 +683,7 @@ def test_wrong_formats(tmp_path: Path):
     pre_checks = disk_mtx.to_memory()
 
     csc = sparse.random_array((100, 100), format="csc", rng=np.random.default_rng())
-    assert isinstance(csc, sparse.csc_matrix)
+    assert isinstance(csc, sparse.csc_array)
     with pytest.raises(ValueError, match="must have same format"):
         disk_mtx.append(csc)
     with pytest.raises(ValueError, match="must have same format"):
@@ -735,7 +762,7 @@ def test_backed_sizeof(
 @pytest.mark.parametrize(
     "sparse_class",
     [
-        sparse.csr_matrix,
+        pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
         pytest.param(
             sparse.csr_array,
             marks=[pytest.mark.skip(reason="scipy bug causes view to be allocated")],

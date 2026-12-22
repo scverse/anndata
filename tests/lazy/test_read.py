@@ -314,11 +314,16 @@ def test_nullable_string_index_decoding(tmp_path: Path):
     "use_sparse_array_on_read", [True, False], ids=["array", "matrix"]
 )
 def test_read_elem_lazy_honors_sparse_array_setting(
-    tmp_path: Path, sparse_format: str, *, use_sparse_array_on_read: bool
+    *,
+    tmp_path: Path,
+    sparse_format: Literal["csc", "csr"],
+    use_sparse_array_on_read: bool,
 ):
     """`read_elem_lazy` should build its dask meta with a type that honors
     ``settings.use_sparse_array_on_read`` (cs{r,c}_array vs cs{r,c}_matrix)."""
-    X = getattr(sparse, f"{sparse_format}_matrix")(sparse.random(50, 40, density=0.1))
+    X = sparse.random_array(
+        (50, 40), format=sparse_format, density=0.1, rng=np.random.default_rng()
+    )
     f = zarr.open_group(tmp_path / "test.zarr", mode="a")
     write_elem(f, "X", X)
 

@@ -42,6 +42,7 @@ from anndata.tests.helpers import (
     CUPY_MATRIX_PARAMS,
     DASK_MATRIX_PARAMS,
     GEN_ADATA_DASK_ARGS,
+    IGNORE_SPMATRIX_DEPRECATION,
     assert_equal,
     gen_adata,
     jnp,
@@ -676,7 +677,10 @@ def test_view_of_view(adata_gen: ad.AnnData, subset_func, subset_func2) -> None:
     assert isinstance(view_of_view_copy.X, type(adata.X))
 
 
-@pytest.mark.parametrize("matrix_type", [sparse.csr_matrix, np.array])
+@pytest.mark.parametrize(
+    "matrix_type",
+    [pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION), np.array],
+)
 def test_view_of_view_modification(
     matrix_type: Callable[[np.ndarray], sparse.csr_matrix | np.ndarray],
 ):
@@ -797,7 +801,12 @@ def test_viewness_propagation_allclose(adata):
     assert np.allclose(a.varm["o"], b.varm["o"].copy(), equal_nan=True)
 
 
-spmat = [sparse.csr_matrix, sparse.csc_matrix, sparse.csr_array, sparse.csc_array]
+spmat = [
+    pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+    pytest.param(sparse.csc_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+    sparse.csr_array,
+    sparse.csc_array,
+]
 
 
 @pytest.mark.parametrize("spmat", spmat)
@@ -828,8 +837,8 @@ def test_deepcopy_subset(adata, spmat: type[CSMatrix | CSArray]):
 
 array_type = [
     asarray,
-    sparse.csr_matrix,
-    sparse.csc_matrix,
+    pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+    pytest.param(sparse.csc_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
     sparse.csr_array,
     sparse.csc_array,
 ]
@@ -845,7 +854,7 @@ def test_view_mixin_copies_data(adata, array_type: type, attr):
         var=pd.DataFrame(index=np.arange(N).astype(str)),
     )
 
-    X = array_type(sparse.eye(N, N).multiply(np.arange(1, N + 1)))
+    X = array_type(sparse.eye_array(N, N).multiply(np.arange(1, N + 1)))
     if attr == "X":
         adata.X = X
     else:
@@ -1092,7 +1101,12 @@ def test_normalize_index_jax_boolean() -> None:
     [
         pytest.param(np.ndarray, _from_array, id="numpy"),
         pytest.param(list, _from_sequence, id="sequence"),
-        pytest.param(sparse.csc_matrix, _from_sparse, id="cs_matrix"),
+        pytest.param(
+            sparse.csc_matrix,
+            _from_sparse,
+            id="cs_matrix",
+            marks=IGNORE_SPMATRIX_DEPRECATION,
+        ),
         pytest.param(sparse.csr_array, _from_sparse, id="cs_array"),
         pytest.param(slice, _from_slice, id="slice"),
         pytest.param(int, _from_int, id="int"),

@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture(
-    params=[sparse.csr_matrix, sparse.csc_matrix, np.array, as_dense_dask_array],
+    params=[sparse.csr_array, sparse.csc_array, np.array, as_dense_dask_array],
     ids=["scipy-csr", "scipy-csc", "np-array", "dask_array"],
     scope="session",
 )

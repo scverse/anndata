@@ -78,7 +78,9 @@ def _filled_sparse(a, fill_value=None):
 
 @filled_like.register(CSArray)
 def _filled_sparse_array(a, fill_value=None):
-    return sparse.csr_array(filled_like(sparse.csr_matrix(a)))
+    if fill_value is None:
+        return sparse.csr_array(a.shape)
+    return sparse.csr_array(np.broadcast_to(fill_value, a.shape))
 
 
 @filled_like.register(pd.DataFrame)
@@ -353,11 +355,11 @@ def obsm_adatas():
 
     return [
         AnnData(
-            X=sparse.csr_matrix((3, 5)),
+            X=sparse.csr_array((3, 5)),
             obs=pd.DataFrame(index=gen_index(3)),
             obsm={
                 "dense": np.arange(6).reshape(3, 2),
-                "sparse": sparse.csr_matrix(np.arange(6).reshape(3, 2)),
+                "sparse": sparse.csr_array(np.arange(6).reshape(3, 2)),
                 "df": pd.DataFrame(
                     {
                         "a": np.arange(3),
@@ -369,7 +371,7 @@ def obsm_adatas():
             },
         ),
         AnnData(
-            X=sparse.csr_matrix((4, 10)),
+            X=sparse.csr_array((4, 10)),
             obs=pd.DataFrame(index=gen_index(4)),
             obsm=dict(
                 dense=np.arange(12).reshape(4, 3),
@@ -377,7 +379,7 @@ def obsm_adatas():
             ),
         ),
         AnnData(
-            X=sparse.csr_matrix((2, 100)),
+            X=sparse.csr_array((2, 100)),
             obs=pd.DataFrame(index=gen_index(2)),
             obsm={
                 "sparse": np.arange(8).reshape(2, 4),
@@ -488,7 +490,7 @@ def test_concat_axis_param(axis, axis_name):
 
 def test_concat_annot_join(obsm_adatas, join_type):
     adatas = [
-        AnnData(sparse.csr_matrix(a.shape), obs=a.obsm["df"], var=a.var)
+        AnnData(sparse.csr_array(a.shape), obs=a.obsm["df"], var=a.var)
         for a in obsm_adatas
     ]
     pd.testing.assert_frame_equal(
@@ -573,7 +575,7 @@ def test_concatenate_fill_value(fill_val):
         cur_els = get_obs_els(cur)
         orig_els = get_obs_els(orig)
         for k, cur_v in cur_els.items():
-            orig_v = orig_els.get(k, sparse.csr_matrix((orig.n_obs, 0)))
+            orig_v = orig_els.get(k, sparse.csr_array((orig.n_obs, 0)))
             assert_equal(cur_v[:, : orig_v.shape[1]], orig_v)
             np.testing.assert_equal(asarray(cur_v[:, orig_v.shape[1] :]), fill_val)
         ptr += orig.n_obs
@@ -681,9 +683,9 @@ def test_concatenate_sparse():
 
 
 def test_concatenate_mixed() -> None:
-    X1 = sparse.csr_matrix(np.array([[1, 2, 0], [4, 0, 6], [0, 0, 9]]))
-    X2 = sparse.csr_matrix(np.array([[0, 2, 3], [4, 0, 0], [7, 0, 9]]))
-    X3 = sparse.csr_matrix(np.array([[1, 0, 3], [0, 0, 6], [0, 8, 0]]))
+    X1 = sparse.csr_array(np.array([[1, 2, 0], [4, 0, 6], [0, 0, 9]]))
+    X2 = sparse.csr_array(np.array([[0, 2, 3], [4, 0, 0], [7, 0, 9]]))
+    X3 = sparse.csr_array(np.array([[1, 0, 3], [0, 0, 6], [0, 8, 0]]))
     X4 = np.array([[0, 2, 3], [4, 0, 0], [7, 0, 9]])
     adata1 = AnnData(
         X1,
@@ -898,7 +900,7 @@ def test_pairwise_concat(axis_name, array_type):
 
     adatas = {
         k: AnnData(
-            X=sparse.csr_matrix((m, n)),
+            X=sparse.csr_array((m, n)),
             obsp={"arr": gen_axis_array(m)},
             varp={"arr": gen_axis_array(n)},
         )
@@ -927,11 +929,11 @@ def test_pairwise_concat(axis_name, array_type):
         assert_equal(orig_arr, _subset(full_arr, (inds, inds)))
         # Check that entries are filled with zeroes
         assert_equal(
-            sparse.csr_matrix((len(inds), len(full_inds) - len(inds))),
+            sparse.csr_array((len(inds), len(full_inds) - len(inds))),
             _subset(full_arr, (inds, np.setdiff1d(full_inds, inds))),
         )
         assert_equal(
-            sparse.csr_matrix((len(full_inds) - len(inds), len(inds))),
+            sparse.csr_array((len(full_inds) - len(inds), len(inds))),
             _subset(full_arr, (np.setdiff1d(full_inds, inds), inds)),
         )
 
@@ -966,7 +968,7 @@ def test_nan_merge(axis_name, join_type, array_type):
     arr = array_type(sparse_arr)
     arr_nan = array_type(sparse_arr_nan)
 
-    _data = {"X": sparse.csr_matrix(adata_shape), mapping_attr: {"arr": arr_nan}}
+    _data = {"X": sparse.csr_array(adata_shape), mapping_attr: {"arr": arr_nan}}
     orig1 = AnnData(**_data)
     orig2 = AnnData(**_data)
     result = concat([orig1, orig2], axis=axis, join=join_type, merge="same")
@@ -974,7 +976,7 @@ def test_nan_merge(axis_name, join_type, array_type):
     assert_equal(getattr(orig1, mapping_attr), getattr(result, mapping_attr))
 
     orig_nonan = AnnData(**{
-        "X": sparse.csr_matrix(adata_shape),
+        "X": sparse.csr_array(adata_shape),
         mapping_attr: {"arr": arr},
     })
     result_nonan = concat([orig1, orig_nonan], axis=axis, merge="same")

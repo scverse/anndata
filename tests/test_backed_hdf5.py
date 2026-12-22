@@ -15,6 +15,7 @@ from anndata.compat import CSArray, CSMatrix
 from anndata.tests.helpers import (
     GEN_ADATA_DASK_ARGS,
     GEN_ADATA_NO_XARRAY_ARGS,
+    IGNORE_SPMATRIX_DEPRECATION,
     as_dense_dask_array,
     assert_equal,
     gen_adata,
@@ -65,12 +66,17 @@ def adata() -> ad.AnnData:
         uns=uns_dict,
         obsm=dict(o1=np.zeros((X.shape[0], 10))),
         varm=dict(v1=np.ones((X.shape[1], 20))),
-        layers=dict(float=X.astype(float), sparse=sparse.csr_matrix(X)),
+        layers=dict(float=X.astype(float), sparse=sparse.csr_array(X)),
     )
 
 
 @pytest.fixture(
-    params=[sparse.csr_matrix, sparse.csc_matrix, np.array, as_dense_dask_array],
+    params=[
+        pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        pytest.param(sparse.csc_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        np.array,
+        as_dense_dask_array,
+    ],
     ids=["scipy-csr", "scipy-csc", "np-array", "dask_array"],
 )
 def mtx_format(
@@ -81,7 +87,12 @@ def mtx_format(
     return request.param
 
 
-@pytest.fixture(params=[sparse.csr_matrix, sparse.csc_matrix])
+@pytest.fixture(
+    params=[
+        pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        pytest.param(sparse.csc_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+    ]
+)
 def sparse_format(request) -> type[sparse.csr_matrix | sparse.csc_matrix]:
     return request.param
 
@@ -235,7 +246,9 @@ def test_backed_raw(tmp_path: Path):
     "array_type",
     [
         pytest.param(asarray, id="dense_array"),
-        pytest.param(sparse.csr_matrix, id="csr_matrix"),
+        pytest.param(
+            sparse.csr_matrix, id="csr_matrix", marks=IGNORE_SPMATRIX_DEPRECATION
+        ),
         pytest.param(sparse.csr_array, id="csr_array"),
     ],
 )
@@ -281,7 +294,9 @@ def test_backed_raw_subset(
     "array_type",
     [
         pytest.param(asarray, id="dense_array"),
-        pytest.param(sparse.csr_matrix, id="csr_matrix"),
+        pytest.param(
+            sparse.csr_matrix, id="csr_matrix", marks=IGNORE_SPMATRIX_DEPRECATION
+        ),
         pytest.param(as_dense_dask_array, id="dask_array"),
     ],
 )
@@ -334,7 +349,7 @@ def test_return_to_memory_mode(adata: ad.AnnData, backing_h5ad: Path):
 def test_backed_modification(adata: ad.AnnData, backing_h5ad: Path):
     assert isinstance(adata.X, np.ndarray)
     adata.X[:, 1] = 0  # Make it a little sparse
-    adata.X = sparse.csr_matrix(adata.X)
+    adata.X = sparse.csr_array(adata.X)
     assert not adata.isbacked
 
     # While this currently makes the file backed, it doesn’t write it as sparse
