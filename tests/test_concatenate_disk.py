@@ -167,8 +167,16 @@ def test_anndatas(
                 np.ndarray,
                 pd.DataFrame,
             ),
-            varm_types=(get_array_type("sparse", 1 - axis), np.ndarray, pd.DataFrame),
-            layers_types=(get_array_type("sparse", axis), np.ndarray, pd.DataFrame),
+            varm_types=(
+                get_array_type("sparse_array", 1 - axis),
+                np.ndarray,
+                pd.DataFrame,
+            ),
+            layers_types=(
+                get_array_type("sparse_array", axis),
+                np.ndarray,
+                pd.DataFrame,
+            ),
         )
     )
 

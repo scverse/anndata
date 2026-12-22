@@ -331,12 +331,12 @@ def _gen_sparse(
 def maybe_add_sparse_array[M: MutableMapping[str, Any]](
     mapping: M,
     types: Collection[type],
-    format: Literal["csr", "csc"],
     rng: np.random.Generator,
     shape: tuple[int, int],
 ) -> M:
+    # always CSR, since that’s what `types` is checked for
     if sparse.csr_array in types or sparse.csr_matrix in types:
-        mapping["sparse_array"] = sparse.random_array(shape, format=format, rng=rng)
+        mapping["sparse_array"] = sparse.random_array(shape, format="csr", rng=rng)
     return mapping
 
 
@@ -440,7 +440,6 @@ def gen_adata(  # noqa: PLR0913
     obsm = maybe_add_sparse_array(
         mapping=obsm,
         types=obsm_types,
-        format=sparse_fmt,
         rng=rng,
         shape=(M, 100),
     )
@@ -448,7 +447,6 @@ def gen_adata(  # noqa: PLR0913
     varm = maybe_add_sparse_array(
         mapping=varm,
         types=varm_types,
-        format=sparse_fmt,
         rng=rng,
         shape=(N, 100),
     )
@@ -460,7 +458,6 @@ def gen_adata(  # noqa: PLR0913
     layers = maybe_add_sparse_array(
         mapping=layers,
         types=layers_types,
-        format=sparse_fmt,
         rng=rng,
         shape=(M, N),
     )
