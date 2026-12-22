@@ -11,9 +11,9 @@ import h5py
 import numpy as np
 import pandas as pd
 from packaging.version import Version
-from scipy import sparse
 
 from .. import AnnData
+from .._core.sparse_dataset import sparse_class
 from .._settings import settings
 from ..compat import old_positionals, pandas_as_str
 from .utils import is_float
@@ -107,10 +107,10 @@ def read_umi_tools(
     # import gzip to read a gzipped file :-)
     table = pd.read_table(filename, dtype={"gene": "category", "cell": "category"})
 
-    X = sparse.csr_matrix(
-        (table["count"], (table["cell"].cat.codes, table["gene"].cat.codes)),
-        dtype=None if dtype is None else np.dtype(dtype),
-    )
+    X = sparse_class(csr=True)((
+        table["count"].to_numpy(dtype=None if dtype is None else np.dtype(dtype)),
+        (table["cell"].cat.codes.to_numpy(), table["gene"].cat.codes.to_numpy()),
+    ))
     obs = pd.DataFrame(index=pd.Index(table["cell"].cat.categories, name="cell"))
     var = pd.DataFrame(index=pd.Index(table["gene"].cat.categories, name="gene"))
 

@@ -5,6 +5,7 @@ import pytest
 from scipy import sparse
 
 from anndata.tests.helpers import (
+    IGNORE_SPMATRIX_DEPRECATION,
     as_dense_dask_array,
     assert_equal,
     gen_adata,
@@ -15,8 +16,8 @@ from anndata.utils import asarray
 @pytest.fixture(
     params=[
         np.array,
-        sparse.csr_matrix,
-        sparse.csc_matrix,
+        pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        pytest.param(sparse.csc_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
         sparse.csr_array,
         sparse.csc_array,
         as_dense_dask_array,

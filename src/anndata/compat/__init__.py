@@ -185,6 +185,11 @@ elif find_spec("dask"):
 else:
     DaskArray = type("Array", (), dict(__module__="dask.array"))
 
+# dask natively supports sparray since https://github.com/dask/dask/pull/11750
+DASK_CAN_SPARRAY = not find_spec("dask") or Version(version("dask")) >= Version(
+    "2025.3.0"
+)
+
 
 if TYPE_CHECKING or find_spec("xarray"):
     import xarray

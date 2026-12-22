@@ -36,7 +36,7 @@ def _add_raw(adata, *, var_subset=slice(None)):
 @pytest.fixture(
     params=[
         pytest.param(gen_adata((50, 20)), id="csr_X"),
-        pytest.param(gen_adata((50, 20), sparse.csc_matrix), id="csc_X"),
+        pytest.param(gen_adata((50, 20), sparse.csc_array), id="csc_X"),
         pytest.param(_add_raw(gen_adata((50, 20))), id="with_raw"),
         pytest.param(gen_adata((20, 10), X_type=None), id="None_X"),
     ]
@@ -47,17 +47,23 @@ def adata(request):
 
 def test_transpose_doesnt_copy():
     adata = ad.AnnData(
-        sparse.random(50, 20, format="csr"),
+        sparse.random_array((50, 20), format="csr", rng=np.random.default_rng()),
         layers={
-            "sparse": sparse.random(50, 20, format="csc"),
+            "sparse": sparse.random_array(
+                (50, 20), format="csc", rng=np.random.default_rng()
+            ),
             "dense": np.random.rand(50, 20),
         },
         obsm={
-            "sparse": sparse.random(50, 10, format="csc"),
+            "sparse": sparse.random_array(
+                (50, 10), format="csc", rng=np.random.default_rng()
+            ),
             "dense": np.random.rand(50, 10),
         },
         obsp={
-            "sparse": sparse.random(50, 50, format="csc"),
+            "sparse": sparse.random_array(
+                (50, 50), format="csc", rng=np.random.default_rng()
+            ),
             "dense": np.random.rand(50, 50),
         },
     )

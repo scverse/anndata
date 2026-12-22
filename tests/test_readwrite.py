@@ -27,6 +27,7 @@ from anndata.compat import CSArray, CSMatrix, DaskArray, _read_attr
 from anndata.experimental.backed import Dataset2D
 from anndata.tests.helpers import (
     GEN_ADATA_NO_XARRAY_ARGS,
+    IGNORE_SPMATRIX_DEPRECATION,
     as_dense_dask_array,
     assert_equal,
     gen_adata,
@@ -50,7 +51,7 @@ HERE = Path(__file__).parent
 ARRAY_TYPES = [
     pytest.param(np.array, id="np.array"),
     pytest.param(as_dense_dask_array, id="dask_dense"),
-    pytest.param(csr_matrix, id="csr_matrix"),
+    pytest.param(csr_matrix, id="csr_matrix", marks=IGNORE_SPMATRIX_DEPRECATION),
     pytest.param(csr_array, id="csr_array"),
     pytest.param(jnp_array_or_idempotent, id="jax.array", marks=pytest.mark.array_api),
 ]
@@ -60,7 +61,7 @@ ARRAY_TYPES = [
 # ------------------------------------------------------------------------------
 
 
-X_sp = csr_matrix([[1, 0, 0], [3, 0, 0], [5, 6, 0], [0, 0, 0], [0, 0, 0]])
+X_sp = csr_array([[1, 0, 0], [3, 0, 0], [5, 6, 0], [0, 0, 0], [0, 0, 0]])
 
 X_list = [[1, 0], [3, 0], [5, 6]]  # data matrix of shape n_obs x n_vars
 
@@ -222,9 +223,7 @@ def test_readwrite_roundtrip_async() -> None:
     async def _do_test() -> None:
         store = MemoryStore()
 
-        adata1 = ad.AnnData(
-            csr_matrix(X_list), obs=obs_dict, var=var_dict, uns=uns_dict
-        )
+        adata1 = ad.AnnData(csr_array(X_list), obs=obs_dict, var=var_dict, uns=uns_dict)
         adata1.write_zarr(store)
         adata2 = ad.read_zarr(store)
 
@@ -337,7 +336,15 @@ def test_maintain_layers(rw: tuple[ad.AnnData, ad.AnnData]) -> None:
     assert_equal(orig.layers["sparse"], curr.layers["sparse"])
 
 
-@pytest.mark.parametrize("typ", [np.array, csr_matrix, csr_array, as_dense_dask_array])
+@pytest.mark.parametrize(
+    "typ",
+    [
+        np.array,
+        pytest.param(csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        csr_array,
+        as_dense_dask_array,
+    ],
+)
 def test_readwrite_h5ad_one_dimension(
     typ: Callable[[object], AlignedArray], backing_h5ad: Path
 ) -> None:
@@ -371,8 +378,8 @@ def test_readwrite_backed(
     "typ",
     [
         pytest.param(np.array, id="np.array"),
-        pytest.param(csr_matrix, id="csr_matrix"),
-        pytest.param(csc_matrix, id="csc_matrix"),
+        pytest.param(csr_matrix, id="csr_matrix", marks=IGNORE_SPMATRIX_DEPRECATION),
+        pytest.param(csc_matrix, id="csc_matrix", marks=IGNORE_SPMATRIX_DEPRECATION),
         pytest.param(csr_array, id="csr_array"),
         pytest.param(csc_array, id="csc_array"),
         pytest.param(
@@ -589,7 +596,7 @@ def test_read_tsv_iter() -> None:
             jnp_array_or_idempotent, id="jax.array", marks=pytest.mark.array_api
         ),
         np.array,
-        csr_matrix,
+        pytest.param(csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
     ],
 )
 def test_write_csv(typ: Callable[[object], AlignedArray], tmp_path: Path) -> None:
@@ -605,7 +612,7 @@ def test_write_csv(typ: Callable[[object], AlignedArray], tmp_path: Path) -> Non
             jnp_array_or_idempotent, id="jax.array", marks=pytest.mark.array_api
         ),
         np.array,
-        csr_matrix,
+        pytest.param(csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
     ],
 )
 def test_write_csv_view(typ: Callable[[object], AlignedArray], tmp_path: Path) -> None:
@@ -765,7 +772,7 @@ def test_write_large_categorical(
     cats = np.array(sorted(random_cats(10_000)))
     n_cats = len(np.unique(cats))
     orig = ad.AnnData(
-        csr_matrix(([1], ([0], [0])), shape=(M, N)),
+        csr_array(([1], ([0], [0])), shape=(M, N)),
         obs=dict(
             cat1=cats[np.random.choice(n_cats, M)],
             cat2=pd.Categorical.from_codes(np.random.choice(n_cats, M), cats.tolist()),

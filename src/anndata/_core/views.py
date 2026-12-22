@@ -468,7 +468,7 @@ if find_spec("awkward") or TYPE_CHECKING:
 
     @_as_view_dispatch.register
     def as_view_awkarray(array: AwkArray, view_args: ViewArgs, /) -> AwkArray:
-        parent, attrname, keys = ElementRef(*view_args)  # ty: ignore[invalid-argument-type]  # https://github.com/astral-sh/ty/issues/5278
+        parent, attrname, keys = ElementRef(*view_args)
         parent_key = f"target-{id(parent)}"
         _registry[parent_key] = parent
         # TODO: See https://github.com/scverse/anndata/pull/647#discussion_r963494798_ for more details and

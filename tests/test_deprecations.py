@@ -19,7 +19,7 @@ from anndata.tests.helpers import assert_equal
 @pytest.fixture
 def adata() -> AnnData:
     adata = AnnData(
-        X=sparse.csr_matrix([[0, 2, 3], [0, 5, 6]], dtype=np.float32),
+        X=sparse.csr_array([[0, 2, 3], [0, 5, 6]], dtype=np.float32),
         obs=dict(obs_names=["s1", "s2"], anno1=["c1", "c2"]),
         var=dict(var_names=["a", "b", "c"]),
     )

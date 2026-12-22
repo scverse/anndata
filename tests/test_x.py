@@ -12,6 +12,7 @@ from anndata import AnnData
 from anndata._warnings import ImplicitModificationWarning
 from anndata.tests.helpers import (
     GEN_ADATA_NO_XARRAY_ARGS,
+    IGNORE_SPMATRIX_DEPRECATION,
     assert_equal,
     gen_adata,
     jnp_array_or_idempotent,
@@ -19,8 +20,8 @@ from anndata.tests.helpers import (
 from anndata.utils import asarray
 
 UNLABELLED_ARRAY_TYPES = [
-    pytest.param(sparse.csr_matrix, id="csr"),
-    pytest.param(sparse.csc_matrix, id="csc"),
+    pytest.param(sparse.csr_matrix, id="csr", marks=IGNORE_SPMATRIX_DEPRECATION),
+    pytest.param(sparse.csc_matrix, id="csc", marks=IGNORE_SPMATRIX_DEPRECATION),
     pytest.param(sparse.csr_array, id="csr_array"),
     pytest.param(sparse.csc_array, id="csc_array"),
     pytest.param(asarray, id="ndarray"),

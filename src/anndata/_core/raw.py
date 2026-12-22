@@ -166,7 +166,7 @@ class Raw:
             case tuple((AnnData() as parent, idx)):
                 return self._getitem(idx, parent=parent)
             case _:
-                return self._getitem(index)  # ty: ignore[invalid-argument-type]  # https://github.com/astral-sh/ty/issues/5285
+                return self._getitem(index)
 
     def _getitem(
         self, index: _Index[IndexManager], *, parent: AnnData | None = None

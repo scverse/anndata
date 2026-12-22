@@ -15,6 +15,7 @@ from anndata.tests.helpers import (
     CUPY_MATRIX_PARAMS,
     DASK_MATRIX_PARAMS,
     DEFAULT_COL_TYPES,
+    IGNORE_SPMATRIX_DEPRECATION,
     as_cupy,
     as_cupy_sparse_dask_array,
     as_dense_cupy_dask_array,
@@ -141,7 +142,7 @@ def test_assert_equal():
 
     assert_equal(adata.obs, adata.obs.copy(), exact=True)
 
-    csr = sparse.random(100, 100, format="csr")
+    csr = sparse.random_array((100, 100), format="csr", rng=np.random.default_rng())
     csc = csr.tocsc()
     dense = csr.toarray()
     assert_equal(csr, csc)
@@ -249,6 +250,7 @@ def test_assert_equal_dask_arrays() -> None:
     assert_equal(c, d)
 
 
+@IGNORE_SPMATRIX_DEPRECATION
 @pytest.mark.parametrize("attr", ["indices", "indptr"])
 def test_assert_equal_sparse_index_dtype(attr):
     """assert_equal(exact=True) should detect indptr/indices dtype mismatches."""
@@ -268,7 +270,9 @@ def test_assert_equal_dask_sparse_arrays() -> None:
     import dask.array as da
     from scipy import sparse
 
-    x = sparse.random(10, 10, format="csr", density=0.1)
+    x = sparse.random_array(
+        (10, 10), format="csr", density=0.1, rng=np.random.default_rng()
+    )
     y = da.from_array(asarray(x))
 
     assert_equal(x, y)

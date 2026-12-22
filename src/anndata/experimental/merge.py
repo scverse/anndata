@@ -12,7 +12,7 @@ import h5py
 import numpy as np
 import pandas as pd
 import zarr
-from scipy.sparse import csc_matrix, csr_matrix
+from scipy.sparse import csc_array, csr_array
 from zarr.abc.store import Store
 
 from .._core.file_backing import to_memory
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 
     from .._core.merge import Reindexer, StrategiesLiteral
     from .._types import Join_T, StorageType
-    from ..compat import CSMatrix
+    from ..compat import CSArray
     from ..types import WriteCompatStr
 
     type AnyReindexer = Reindexer | IdentityReindexer
@@ -83,11 +83,11 @@ def _gen_slice_to_append(
     max_loaded_elems: int,
     axis: Literal[0, 1] = 0,
     fill_value: Scalar | None = None,
-) -> Generator[CSMatrix]:
+) -> Generator[CSArray]:
     for ds, ri in zip(datasets, reindexers, strict=False):
         n_slices = ds.shape[axis] * ds.shape[1 - axis] // max_loaded_elems
         if n_slices < 2:
-            yield (csr_matrix, csc_matrix)[axis](
+            yield (csr_array, csc_array)[axis](
                 ri(to_memory(ds), axis=_other_axis(axis), fill_value=fill_value)
             )
         else:
@@ -103,7 +103,7 @@ def _gen_slice_to_append(
                 elif axis == 1:
                     ds_part = ds[:, idx : idx + slice_size]
 
-                yield (csr_matrix, csc_matrix)[axis](
+                yield (csr_array, csc_array)[axis](
                     ri(ds_part, axis=_other_axis(axis), fill_value=fill_value)
                 )
                 rem_slices -= slice_size

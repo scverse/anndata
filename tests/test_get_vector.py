@@ -22,8 +22,16 @@ VAR_KEYS = ["The", "quick", "brown", "fox", "jumps", "over", "the", "lazy", "dog
 @pytest.fixture(scope="session")
 def adata() -> ad.AnnData:
     adata = ad.AnnData(
-        X=sparse.random(len(OBS_KEYS), len(VAR_KEYS), format="csr"),
-        layers=dict(layer=sparse.random(len(OBS_KEYS), len(VAR_KEYS), format="csr")),
+        X=sparse.random_array(
+            (len(OBS_KEYS), len(VAR_KEYS)), format="csr", rng=np.random.default_rng()
+        ),
+        layers=dict(
+            layer=sparse.random_array(
+                (len(OBS_KEYS), len(VAR_KEYS)),
+                format="csr",
+                rng=np.random.default_rng(),
+            )
+        ),
         obs=pd.DataFrame(
             np.random.randn(len(OBS_KEYS), len(OBS_KEYS) + len(VAR_KEYS)),
             index=OBS_KEYS,

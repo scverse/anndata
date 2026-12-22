@@ -18,7 +18,7 @@ from anndata._core.merge import _resolve_axis
 from anndata._core.sparse_dataset import BaseCompressedSparseDataset
 from anndata.experimental.merge import as_group, concat_on_disk
 from anndata.io import read_elem, write_elem
-from anndata.tests.helpers import assert_equal, gen_adata
+from anndata.tests.helpers import IGNORE_SPMATRIX_DEPRECATION, assert_equal, gen_adata
 from anndata.utils import asarray
 
 if TYPE_CHECKING:
@@ -31,12 +31,12 @@ if TYPE_CHECKING:
 
 GEN_ADATA_OOC_CONCAT_ARGS = dict(
     obsm_types=(
-        sparse.csr_matrix,
+        sparse.csr_array,
         np.ndarray,
         pd.DataFrame,
     ),
-    varm_types=(sparse.csr_matrix, np.ndarray, pd.DataFrame),
-    layers_types=(sparse.csr_matrix, np.ndarray, pd.DataFrame),
+    varm_types=(sparse.csr_array, np.ndarray, pd.DataFrame),
+    layers_types=(sparse.csr_array, np.ndarray, pd.DataFrame),
 )
 
 
@@ -50,7 +50,13 @@ def axis(request) -> Literal[0, 1]:
     return request.param
 
 
-@pytest.fixture(params=["array", "sparse", "sparse_array"])
+@pytest.fixture(
+    params=[
+        "array",
+        pytest.param("sparse", marks=IGNORE_SPMATRIX_DEPRECATION),
+        "sparse_array",
+    ]
+)
 def array_type(request) -> Literal["array", "sparse", "sparse_array"]:
     return request.param
 
@@ -156,9 +162,21 @@ def test_anndatas(
         GEN_ADATA_OOC_CONCAT_ARGS
         if not reindex
         else dict(
-            obsm_types=(get_array_type("sparse", 1 - axis), np.ndarray, pd.DataFrame),
-            varm_types=(get_array_type("sparse", 1 - axis), np.ndarray, pd.DataFrame),
-            layers_types=(get_array_type("sparse", axis), np.ndarray, pd.DataFrame),
+            obsm_types=(
+                get_array_type("sparse_array", 1 - axis),
+                np.ndarray,
+                pd.DataFrame,
+            ),
+            varm_types=(
+                get_array_type("sparse_array", 1 - axis),
+                np.ndarray,
+                pd.DataFrame,
+            ),
+            layers_types=(
+                get_array_type("sparse_array", axis),
+                np.ndarray,
+                pd.DataFrame,
+            ),
         )
     )
 
@@ -221,11 +239,11 @@ def xxxm_adatas():
 
     return [
         AnnData(
-            X=sparse.csr_matrix((3, 5)),
+            X=sparse.csr_array((3, 5)),
             obs=pd.DataFrame(index=gen_index(3)),
             obsm={
                 "dense": np.arange(6).reshape(3, 2),
-                "sparse": sparse.csr_matrix(np.arange(6).reshape(3, 2)),
+                "sparse": sparse.csr_array(np.arange(6).reshape(3, 2)),
                 "df": pd.DataFrame(
                     {
                         "a": np.arange(3),
@@ -237,7 +255,7 @@ def xxxm_adatas():
             },
         ),
         AnnData(
-            X=sparse.csr_matrix((4, 10)),
+            X=sparse.csr_array((4, 10)),
             obs=pd.DataFrame(index=gen_index(4)),
             obsm=dict(
                 dense=np.arange(12).reshape(4, 3),
@@ -245,10 +263,10 @@ def xxxm_adatas():
             ),
         ),
         AnnData(
-            X=sparse.csr_matrix((2, 100)),
+            X=sparse.csr_array((2, 100)),
             obs=pd.DataFrame(index=gen_index(2)),
             obsm={
-                "sparse": sparse.csr_matrix(np.arange(8).reshape(2, 4)),
+                "sparse": sparse.csr_array(np.arange(8).reshape(2, 4)),
                 "dense": np.arange(4, 8).reshape(2, 2),
                 "df": pd.DataFrame(
                     {
@@ -267,7 +285,7 @@ def test_concatenate_xxxm(xxxm_adatas, tmp_path, file_format, join_type):
     if join_type == "outer":
         for i in range(len(xxxm_adatas)):
             xxxm_adatas[i] = xxxm_adatas[i].T
-            xxxm_adatas[i].X = sparse.csr_matrix(xxxm_adatas[i].X)
+            xxxm_adatas[i].X = sparse.csr_array(xxxm_adatas[i].X)
     assert_eq_concat_on_disk(xxxm_adatas, tmp_path, file_format, join=join_type)
 
 

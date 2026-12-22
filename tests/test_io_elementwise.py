@@ -30,6 +30,7 @@ from anndata.experimental import read_elem_lazy
 from anndata.io import read_elem, write_elem
 from anndata.tests.helpers import (
     GEN_ADATA_NO_XARRAY_ARGS,
+    IGNORE_SPMATRIX_DEPRECATION,
     as_cupy,
     as_cupy_sparse_dask_array,
     as_dense_cupy_dask_array,
@@ -112,12 +113,11 @@ def create_sparse_store[G: h5py.Group | zarr.Group](
     """
     import dask.array as da
 
-    X = sparse.random(
-        shape[0],
-        shape[1],
+    X = sparse.random_array(
+        (shape[0], shape[1]),
         format=sparse_format,
         density=0.01,
-        random_state=np.random.default_rng(),
+        rng=np.random.default_rng(),
     )
     X_dask = da.from_array(
         X,
@@ -149,14 +149,20 @@ def create_sparse_store[G: h5py.Group | zarr.Group](
             id="anndata",
         ),
         pytest.param(
-            sparse.random(5, 3, format="csr", density=0.5),
+            lambda: sparse.random(
+                5, 3, format="csr", density=0.5, rng=np.random.default_rng()
+            ),
             "csr_matrix",
             id="sp_mat_csr",
+            marks=IGNORE_SPMATRIX_DEPRECATION,
         ),
         pytest.param(
-            sparse.random(5, 3, format="csc", density=0.5),
+            lambda: sparse.random(
+                5, 3, format="csc", density=0.5, rng=np.random.default_rng()
+            ),
             "csc_matrix",
             id="sp_mat_csc",
+            marks=IGNORE_SPMATRIX_DEPRECATION,
         ),
         pytest.param(pd.DataFrame({"a": [1, 2, 3]}), "dataframe", id="pd_df"),
         pytest.param(
@@ -379,15 +385,27 @@ def test_accessor_ext_misnamed(store: _GroupStorageType, registered_acc: AdAcc) 
         pytest.param(np.array([1, 2, 3]), "array", id="np-1d"),
         pytest.param(np.arange(12).reshape(4, 3), "array", id="np-2d"),
         pytest.param(
-            sparse.random(5, 3, format="csr", density=0.5), "csr_matrix", id="csr"
+            lambda: sparse.random(
+                5, 3, format="csr", density=0.5, rng=np.random.default_rng()
+            ),
+            "csr_matrix",
+            id="csr",
+            marks=IGNORE_SPMATRIX_DEPRECATION,
         ),
         pytest.param(
-            sparse.random(5, 3, format="csc", density=0.5), "csc_matrix", id="csc"
+            lambda: sparse.random(
+                5, 3, format="csc", density=0.5, rng=np.random.default_rng()
+            ),
+            "csc_matrix",
+            id="csc",
+            marks=IGNORE_SPMATRIX_DEPRECATION,
         ),
     ],
 )
 @pytest.mark.parametrize("as_dask", [False, True], ids=["local", "dask"])
 def test_io_spec_cupy(store, value, encoding_type, as_dask):
+    if callable(value):
+        value = value()
     if not as_dask:
         value = as_cupy(value)
     elif isinstance(value, CSMatrix | CSArray):
@@ -560,12 +578,8 @@ def test_read_lazy_bad_chunk_kwargs(tmp_path):
 
 @pytest.mark.parametrize("sparse_format", ["csr", "csc"])
 def test_write_indptr_dtype_override(store, sparse_format):
-    X = sparse.random(
-        100,
-        100,
-        format=sparse_format,
-        density=0.1,
-        random_state=np.random.default_rng(),
+    X = sparse.random_array(
+        (100, 100), format=sparse_format, density=0.1, rng=np.random.default_rng()
     )
 
     write_elem(store, "X", X, dataset_kwargs=dict(indptr_dtype="int64"))
@@ -577,7 +591,9 @@ def test_write_indptr_dtype_override(store, sparse_format):
 
 @pytest.fixture(params=["indices-data", "shape"])
 def bad_sparray(request: pytest.FixtureRequest):
-    m = sparse.random_array((100, 100), format="csr", density=0.1)
+    m = sparse.random_array(
+        (100, 100), format="csr", density=0.1, rng=np.random.default_rng()
+    )
     match request.param:
         case "indices-data":
             m.indices = np.zeros(len(m.indices) * 2, dtype=m.indices.dtype)
@@ -897,8 +913,20 @@ def test_override_specification() -> None:
         pytest.param(
             lambda: gen_adata((3, 2), **GEN_ADATA_NO_XARRAY_ARGS), id="anndata"
         ),
-        pytest.param(sparse.random(5, 3, format="csr", density=0.5), id="csr_matrix"),
-        pytest.param(sparse.random(5, 3, format="csc", density=0.5), id="csc_matrix"),
+        pytest.param(
+            lambda: sparse.random(
+                5, 3, format="csr", density=0.5, rng=np.random.default_rng()
+            ),
+            id="csr_matrix",
+            marks=IGNORE_SPMATRIX_DEPRECATION,
+        ),
+        pytest.param(
+            lambda: sparse.random(
+                5, 3, format="csc", density=0.5, rng=np.random.default_rng()
+            ),
+            id="csc_matrix",
+            marks=IGNORE_SPMATRIX_DEPRECATION,
+        ),
         pytest.param(pd.DataFrame({"a": [1, 2, 3]}), id="dataframe"),
         pytest.param(pd.Categorical(list("aabccedd")), id="categorical"),
         pytest.param(
@@ -1028,7 +1056,9 @@ def test_read_sparse_array(
     diskfmt_store: Path | MemoryStore,
     sparse_format: Literal["csr", "csc"],
 ):
-    a = sparse.random(100, 100, format=sparse_format)
+    a = sparse.random_array(
+        (100, 100), format=sparse_format, rng=np.random.default_rng()
+    )
     f = open_store(diskfmt_store)
     ad.io.write_elem(f, "mtx", a)
     ad.settings.use_sparse_array_on_read = True
@@ -1163,8 +1193,8 @@ def test_write_shards_by_default() -> None:
 )
 def test_write_auto_sharded_size_sparse() -> None:
     z = zarr.open_group(MemoryStore())
-    mat = sparse.random(
-        1000, 1000, density=0.5, format="csr", random_state=np.random.default_rng(42)
+    mat = sparse.random_array(
+        (1000, 1000), density=0.5, format="csr", rng=np.random.default_rng(42)
     )
     ad.io.write_elem(z, "two_shards_per_sub_element", mat)
     group = z["two_shards_per_sub_element"]
@@ -1181,8 +1211,8 @@ def test_write_auto_sharded_size_sparse() -> None:
 @pytest.mark.zarr_io
 def test_write_auto_sharded_does_not_override():
     z = zarr.open_group(MemoryStore(), mode="w", zarr_format=3)
-    X = sparse.random(
-        100, 100, density=0.1, format="csr", random_state=np.random.default_rng(42)
+    X = sparse.random_array(
+        (100, 100), density=0.1, format="csr", rng=np.random.default_rng(42)
     )
     ad.io.write_elem(z, "X_default", X)
     x_default = z["X_default"]

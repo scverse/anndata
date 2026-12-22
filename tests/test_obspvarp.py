@@ -28,9 +28,9 @@ def adata():
 
 
 def test_assigmnent_dict(adata: AnnData):
-    obsp_sparse = sparse.random(M, M, format="csr")
+    obsp_sparse = sparse.random_array((M, M), format="csr", rng=np.random.default_rng())
     assert isinstance(obsp_sparse, sparse.csr_matrix)
-    varp_sparse = sparse.random(N, N, format="csr")
+    varp_sparse = sparse.random_array((N, N), format="csr", rng=np.random.default_rng())
     assert isinstance(varp_sparse, sparse.csr_matrix)
     d_obsp: dict[str, pd.DataFrame | np.ndarray | sparse.csr_matrix] = dict(
         a=pd.DataFrame(np.ones((M, M)), columns=adata.obs_names, index=adata.obs_names),
@@ -69,24 +69,28 @@ def test_setting_ndarray(adata: AnnData):
 
 
 def test_setting_sparse(adata: AnnData):
-    obsp_sparse = sparse.random(M, M, format="csr")
+    obsp_sparse = sparse.random_array((M, M), format="csr", rng=np.random.default_rng())
     assert isinstance(obsp_sparse, sparse.csr_matrix)
     adata.obsp["a"] = obsp_sparse
     assert not np.any(asarray(adata.obsp["a"]) != asarray(obsp_sparse))
 
-    varp_sparse = sparse.random(N, N, format="csr")
+    varp_sparse = sparse.random_array((N, N), format="csr", rng=np.random.default_rng())
     assert isinstance(varp_sparse, sparse.csr_matrix)
     adata.varp["a"] = varp_sparse
     assert not np.any(asarray(adata.varp["a"]) != asarray(varp_sparse))
 
     h = joblib.hash(adata)
 
-    bad_obsp_sparse = sparse.random(M * 2, M, format="csr")
+    bad_obsp_sparse = sparse.random_array(
+        (M * 2, M), format="csr", rng=np.random.default_rng()
+    )
     assert isinstance(bad_obsp_sparse, sparse.csr_matrix)
     with pytest.raises(ValueError, match=r"incorrect shape"):
         adata.obsp["b"] = bad_obsp_sparse
 
-    bad_varp_sparse = sparse.random(N * 2, N, format="csr")
+    bad_varp_sparse = sparse.random_array(
+        (N * 2, N), format="csr", rng=np.random.default_rng()
+    )
     assert isinstance(bad_varp_sparse, sparse.csr_matrix)
     with pytest.raises(ValueError, match=r"incorrect shape"):
         adata.varp["b"] = bad_varp_sparse

@@ -93,8 +93,14 @@ else:  # fast-array-utils monkeypatches dask to support sparrays
     DASK_CAN_SPARRAY = True
 
 
+_SPMATRIX_DEPRECATION_MSG = r"`?\w+`? is being replaced by `?\w+_array`?"
+IGNORE_SPMATRIX_DEPRECATION = pytest.mark.filterwarnings(
+    f"ignore:{_SPMATRIX_DEPRECATION_MSG}:DeprecationWarning"
+)
+"""Mark for tests that deliberately use :class:`scipy.sparse.spmatrix`, which scipy 2.0 deprecates."""
+
+
 DEFAULT_KEY_TYPES = (
-    sparse.csr_matrix,
     np.ndarray,
     pd.DataFrame,
     sparse.csr_array,
@@ -299,32 +305,45 @@ def gen_typed_df_t2_size(m, n, index=None, columns=None) -> pd.DataFrame:
     return df
 
 
-def _gen_sparse_array(
+def _gen_sparse_matrix(
+    shape: tuple[int, int], format: Literal["csr", "csc"], rng: np.random.Generator
+) -> CSMatrix:
+    # scipy 2.0 deprecates spmatrix, but we want to test it
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", _SPMATRIX_DEPRECATION_MSG, DeprecationWarning)
+        mat = sparse.random(*shape, format=format, rng=rng)
+    assert isinstance(mat, CSMatrix)  # `sparse.random` is typed as returning `spmatrix`
+    return mat
+
+
+def _gen_sparse(
     shape: tuple[int, int],
     format: Literal["csr", "csc"],
-    random_state: np.random.Generator,
-) -> sparse.csr_array:
-    mat = sparse.random(*shape, format=format, random_state=random_state)
-    assert isinstance(mat, CSMatrix)  # `sparse.random` is typed as returning `spmatrix`
-    return sparse.csr_array(mat)
+    rng: np.random.Generator,
+    types: Collection[type],
+) -> CSMatrix | CSArray:
+    """Generate a spmatrix if `types` asks for one, a sparray otherwise."""
+    if sparse.csr_matrix in types or sparse.csc_matrix in types:
+        return _gen_sparse_matrix(shape, format, rng)
+    return sparse.random_array(shape, format=format, rng=rng)
 
 
 def maybe_add_sparse_array[M: MutableMapping[str, Any]](
     mapping: M,
     types: Collection[type],
-    format: Literal["csr", "csc"],
-    random_state: np.random.Generator,
+    rng: np.random.Generator,
     shape: tuple[int, int],
 ) -> M:
+    # always CSR, since that’s what `types` is checked for
     if sparse.csr_array in types or sparse.csr_matrix in types:
-        mapping["sparse_array"] = _gen_sparse_array(shape, format, random_state)
+        mapping["sparse_array"] = sparse.random_array(shape, format="csr", rng=rng)
     return mapping
 
 
 # TODO: Use hypothesis for this?
 def gen_adata(  # noqa: PLR0913
     shape: tuple[int, int],
-    X_type: Callable[[np.ndarray], object] | None = sparse.csr_matrix,
+    X_type: Callable[[np.ndarray], object] | None = sparse.csr_array,
     *,
     obs_dtypes: Collection[
         np.dtype | pd.api.extensions.ExtensionDtype
@@ -337,7 +356,7 @@ def gen_adata(  # noqa: PLR0913
     obsm_types: Collection[type] = (*DEFAULT_KEY_TYPES, AwkArray, XDataset),
     varm_types: Collection[type] = (*DEFAULT_KEY_TYPES, AwkArray, XDataset),
     layers_types: Collection[type] = DEFAULT_KEY_TYPES,
-    random_state: np.random.Generator | None = None,
+    rng: np.random.Generator | None = None,
     sparse_fmt: Literal["csr", "csc"] = "csr",
 ) -> AnnData:
     """\
@@ -368,8 +387,8 @@ def gen_adata(  # noqa: PLR0913
     """
     import dask.array as da
 
-    if random_state is None:
-        random_state = np.random.default_rng()
+    if rng is None:
+        rng = np.random.default_rng()
 
     M, N = shape
     obs_names = pd.Index([f"cell{i}" for i in range(shape[0])], dtype="str")
@@ -392,20 +411,20 @@ def gen_adata(  # noqa: PLR0913
         X = None
         xp = np
     else:
-        X = X_type(random_state.binomial(100, 0.005, (M, N)).astype("float32"))
+        X = X_type(rng.binomial(100, 0.005, (M, N)).astype("float32"))
         xp = X.__array_namespace__() if has_xp_base(X) else np
 
     # TODO: make it fully backend native as for now using numpy's random generator
     obsm = dict(
-        array=xp.asarray(random_state.random((M, 50))),
-        sparse=sparse.random(M, 100, format=sparse_fmt, random_state=random_state),
+        array=xp.asarray(rng.random((M, 50))),
+        sparse=_gen_sparse((M, 100), sparse_fmt, rng, obsm_types),
         df=gen_typed_df(M, obs_names, dtypes=obs_dtypes),
         awk_2d_ragged=gen_awkward((M, None)),
         da=da.random.random((M, 50)),
     )
     varm = dict(
-        array=xp.asarray(random_state.random((N, 50))),
-        sparse=sparse.random(N, 100, format=sparse_fmt, random_state=random_state),
+        array=xp.asarray(rng.random((N, 50))),
+        sparse=_gen_sparse((N, 100), sparse_fmt, rng, varm_types),
         df=gen_typed_df(N, var_names, dtypes=var_dtypes),
         awk_2d_ragged=gen_awkward((N, None)),
         da=da.random.random((N, 50)),
@@ -421,40 +440,37 @@ def gen_adata(  # noqa: PLR0913
     obsm = maybe_add_sparse_array(
         mapping=obsm,
         types=obsm_types,
-        format=sparse_fmt,
-        random_state=random_state,
+        rng=rng,
         shape=(M, 100),
     )
     varm = {k: v for k, v in varm.items() if type(v) in varm_types}
     varm = maybe_add_sparse_array(
         mapping=varm,
         types=varm_types,
-        format=sparse_fmt,
-        random_state=random_state,
+        rng=rng,
         shape=(N, 100),
     )
     layers = dict(
-        array=xp.asarray(random_state.random((M, N))),
-        sparse=sparse.random(M, N, format=sparse_fmt, random_state=random_state),
+        array=xp.asarray(rng.random((M, N))),
+        sparse=_gen_sparse((M, N), sparse_fmt, rng, layers_types),
         da=da.random.random((M, N)),
     )
     layers = maybe_add_sparse_array(
         mapping=layers,
         types=layers_types,
-        format=sparse_fmt,
-        random_state=random_state,
+        rng=rng,
         shape=(M, N),
     )
     layers = {k: v for k, v in layers.items() if type(v) in layers_types}
     obsp = dict(
-        array=xp.asarray(random_state.random((M, M))),
-        sparse=sparse.random(M, M, format=sparse_fmt, random_state=random_state),
-        sparse_array=_gen_sparse_array((M, M), sparse_fmt, random_state),
+        array=xp.asarray(rng.random((M, M))),
+        sparse=_gen_sparse((M, M), sparse_fmt, rng, layers_types),
+        sparse_array=sparse.random_array((M, M), format=sparse_fmt, rng=rng),
     )
     varp = dict(
-        array=xp.asarray(random_state.random((N, N))),
-        sparse=sparse.random(N, N, format=sparse_fmt, random_state=random_state),
-        sparse_array=_gen_sparse_array((N, N), sparse_fmt, random_state),
+        array=xp.asarray(rng.random((N, N))),
+        sparse=_gen_sparse((N, N), sparse_fmt, rng, layers_types),
+        sparse_array=sparse.random_array((N, N), format=sparse_fmt, rng=rng),
     )
     uns = dict(
         O_recarray=gen_vstr_recarray(N, 5),
@@ -569,7 +585,7 @@ def single_int_subset(index: pd.Index[str], min_size: int = 1) -> int:
     return np.random.randint(0, len(index))
 
 
-_SUBSET_FUNCS: list[_SubsetFunc] = [
+_SUBSET_FUNCS = [
     # str (obs/var name)
     single_subset,
     array_subset,
@@ -582,7 +598,7 @@ _SUBSET_FUNCS: list[_SubsetFunc] = [
     array_bool_subset,
     list_bool_subset,
     matrix_bool_subset,
-    spmatrix_bool_subset,
+    pytest.param(spmatrix_bool_subset, marks=IGNORE_SPMATRIX_DEPRECATION),
     sparray_bool_subset,
 ]
 
@@ -1208,8 +1224,12 @@ def shares_memory_sparse(x, y):
 
 BASE_MATRIX_PARAMS = [
     pytest.param(asarray, id="np_array"),
-    pytest.param(sparse.csr_matrix, id="scipy_csr_matrix"),
-    pytest.param(sparse.csc_matrix, id="scipy_csc_matrix"),
+    pytest.param(
+        sparse.csr_matrix, id="scipy_csr_matrix", marks=IGNORE_SPMATRIX_DEPRECATION
+    ),
+    pytest.param(
+        sparse.csc_matrix, id="scipy_csc_matrix", marks=IGNORE_SPMATRIX_DEPRECATION
+    ),
     pytest.param(sparse.csr_array, id="scipy_csr_array"),
     pytest.param(sparse.csc_array, id="scipy_csc_array"),
     pytest.param(as_dense_jax_array, id="jax_array", marks=pytest.mark.array_api),
@@ -1217,7 +1237,11 @@ BASE_MATRIX_PARAMS = [
 
 DASK_MATRIX_PARAMS = [
     pytest.param(as_dense_dask_array, id="dense_dask_array"),
-    pytest.param(as_sparse_dask_matrix, id="sparse_dask_matrix"),
+    pytest.param(
+        as_sparse_dask_matrix,
+        id="sparse_dask_matrix",
+        marks=IGNORE_SPMATRIX_DEPRECATION,
+    ),
     pytest.param(
         as_sparse_dask_array,
         marks=pytest.mark.skipif(

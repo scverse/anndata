@@ -5,7 +5,6 @@ Code for merging/ concatenating AnnData objects.
 from __future__ import annotations
 
 import uuid
-import warnings
 from collections import OrderedDict
 from collections.abc import Mapping, MutableSet
 from functools import partial, reduce, singledispatch
@@ -22,6 +21,7 @@ from anndata._core.file_backing import to_memory
 from anndata._warnings import ExperimentalFeatureWarning
 
 from ..compat import (
+    DASK_CAN_SPARRAY,
     AwkArray,
     CSArray,
     CSMatrix,
@@ -198,6 +198,8 @@ def equal_sparse(a, b) -> bool:
     xp = array_api_compat.array_namespace(a.data)
 
     if isinstance(b, CupySparseMatrix | CSMatrix | CSArray):
+        if a.shape != b.shape:  # sparray’s `!=` raises instead of returning True
+            return False
         if isinstance(a, CupySparseMatrix):
             # Comparison broken for CSC matrices
             # https://github.com/cupy/cupy/issues/7757
@@ -236,11 +238,11 @@ def as_sparse(x, *, use_sparse_array: bool = False) -> CSMatrix | CSArray:
         if isinstance(x, DaskArray):
             import dask.array as da
 
+            dask_class = (
+                in_memory_array_class if DASK_CAN_SPARRAY else sparse.csr_matrix
+            )
             x = da.map_blocks(
-                sparse.csr_matrix,
-                x,
-                meta=sparse.csr_matrix(x._meta),
-                dtype=x.dtype,
+                dask_class, x, meta=dask_class(x._meta), dtype=x.dtype
             ).compute()
         return in_memory_array_class(x)
     return x
@@ -252,7 +254,7 @@ def as_cp_sparse(x) -> CupySparseMatrix:
     if isinstance(x, cpsparse.spmatrix):
         return x
     elif isinstance(x, np.ndarray):
-        return cpsparse.csr_matrix(as_sparse(x))
+        return cpsparse.csr_matrix(as_sparse(x, use_sparse_array=True))
     else:
         return cpsparse.csr_matrix(x)
 
@@ -410,14 +412,22 @@ def _dask_block_diag(mats):
 
     import dask.array as da
 
+    metas = [x._meta for x in mats]
+    sparse_class = (
+        sparse.csr_matrix
+        if not DASK_CAN_SPARRAY
+        or (
+            any(isinstance(m, CSMatrix) for m in metas)
+            and not any(isinstance(m, CSArray) for m in metas)
+        )
+        else sparse.csr_array
+    )
     blocks = np.zeros((len(mats), len(mats)), dtype=object)
     for i, j in permutations(range(len(mats)), 2):
-        blocks[i, j] = da.from_array(
-            sparse.csr_matrix((mats[i].shape[0], mats[j].shape[1]))
-        )
+        blocks[i, j] = da.from_array(sparse_class((mats[i].shape[0], mats[j].shape[1])))
     for i, x in enumerate(mats):
-        if not isinstance(x._meta, sparse.csr_matrix | CupyCSMatrix):
-            x = x.map_blocks(sparse.csr_matrix)
+        if not isinstance(x._meta, sparse_class | CupyCSMatrix):
+            x = x.map_blocks(sparse_class)
         blocks[i, i] = x
 
     return da.block(blocks.tolist())
@@ -1182,11 +1192,14 @@ def concat_pairwise_mapping(
     mappings: Collection[Mapping], shapes: Collection[int], join_keys=intersect_keys
 ):
     result = {}
-    sparse_class: Callable[..., CSMatrix | CSArray]
-    if any(any(isinstance(v, CSArray) for v in m.values()) for m in mappings):
-        sparse_class = sparse.csr_array
-    else:
-        sparse_class = sparse.csr_matrix
+    vals = [v for m in mappings for v in m.values()]
+    # only stick with the deprecated spmatrix if users passed it in
+    sparse_class: type[sparse.csr_matrix | sparse.csr_array] = (
+        sparse.csr_matrix
+        if any(isinstance(v, CSMatrix) for v in vals)
+        and not any(isinstance(v, CSArray) for v in vals)
+        else sparse.csr_array
+    )
 
     for k in join_keys(mappings):
         els = [
@@ -1198,21 +1211,9 @@ def concat_pairwise_mapping(
         elif all(isinstance(el, DaskArray) for el in els):
             result[k] = _dask_block_diag(els)
         else:
-            # TODO: Remove the warning catch some time around scipy 1.2 (stated in the warning)
-            # https://docs.scipy.org/doc/scipy/reference/sparse.migration_to_sparray.html#existing-functions-that-need-careful-migration
-            with warnings.catch_warnings():
-                if any(isinstance(v, np.ndarray) for v in els):
-                    warnings.filterwarnings(
-                        "ignore",
-                        r"`block_diag` is switching to the sparse array interface.",
-                        DeprecationWarning,
-                    )
-
-                diag = sparse.block_diag(els, format="csr")
-            # TODO: Remove once we migrate internally to xxx_array
-            if isinstance(diag, CSArray):
-                diag = sparse.csr_matrix(diag)
-            result[k] = diag
+            # dense blocks would make `block_diag` return a spmatrix
+            els = [sparse_class(el) if isinstance(el, np.ndarray) else el for el in els]
+            result[k] = sparse.block_diag(els, format="csr")
     return result
 
 

@@ -88,24 +88,32 @@ def test_setting_ndarray(adata: AnnData):
 
 
 def test_setting_sparse(adata: AnnData):
-    obsm_sparse = sparse.random(M, 100, format="csr")
+    obsm_sparse = sparse.random_array(
+        (M, 100), format="csr", rng=np.random.default_rng()
+    )
     assert isinstance(obsm_sparse, sparse.csr_matrix)
     adata.obsm["a"] = obsm_sparse
     assert not np.any(asarray(adata.obsm["a"]) != asarray(obsm_sparse))
 
-    varm_sparse = sparse.random(N, 100, format="csr")
+    varm_sparse = sparse.random_array(
+        (N, 100), format="csr", rng=np.random.default_rng()
+    )
     assert isinstance(varm_sparse, sparse.csr_matrix)
     adata.varm["a"] = varm_sparse
     assert not np.any(asarray(adata.varm["a"]) != asarray(varm_sparse))
 
     h = joblib.hash(adata)
 
-    bad_obsm_sparse = sparse.random(M * 2, M, format="csr")
+    bad_obsm_sparse = sparse.random_array(
+        (M * 2, M), format="csr", rng=np.random.default_rng()
+    )
     assert isinstance(bad_obsm_sparse, sparse.csr_matrix)
     with pytest.raises(ValueError, match=r"incorrect shape"):
         adata.obsm["b"] = bad_obsm_sparse
 
-    bad_varm_sparse = sparse.random(N * 2, N, format="csr")
+    bad_varm_sparse = sparse.random_array(
+        (N * 2, N), format="csr", rng=np.random.default_rng()
+    )
     assert isinstance(bad_varm_sparse, sparse.csr_matrix)
     with pytest.raises(ValueError, match=r"incorrect shape"):
         adata.varm["b"] = bad_varm_sparse

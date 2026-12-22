@@ -16,7 +16,7 @@ from anndata._warnings import OldFormatWarning
 
 from .._core.anndata import AnnData
 from .._core.file_backing import filename
-from .._core.sparse_dataset import BaseCompressedSparseDataset
+from .._core.sparse_dataset import BaseCompressedSparseDataset, sparse_class
 from .._core.storage import _check_x_and_layers_are_2d_on_write
 from .._write_compat import WriteCompat, WriteFeatures
 from ..compat import (
@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from .._core.raw import Raw
     from .._types import StorageType
     from ..acc import AdAcc, AdRef, MapAcc, RefAcc
+    from ..compat import CSArray
     from ..types import WriteCompatStr
     from ..typing import RWAble
 
@@ -247,7 +248,7 @@ def read_h5ad(
     backed: Literal["r", "r+"] | bool | None = None,  # noqa: FBT001
     *,
     as_sparse: Sequence[str] = (),
-    as_sparse_fmt: type[CSMatrix] = sparse.csr_matrix,
+    as_sparse_fmt: type[CSMatrix | CSArray] | None = None,
     chunk_size: int = 6000,  # TODO, probably make this 2d chunks
 ) -> AnnData:
     """\
@@ -274,6 +275,8 @@ def read_h5ad(
         a sparse_matrix, by chunk of size `chunk_size`.
     as_sparse_fmt
         Sparse format class to read elements from `as_sparse` in as.
+        Defaults to :class:`~scipy.sparse.csr_array` or :class:`~scipy.sparse.csr_matrix`,
+        depending on :attr:`~anndata.settings.use_sparse_array_on_read`.
     chunk_size
         Used only when loading sparse dataset that is stored as dense.
         Loading iterates through chunks of the dataset of this row size
@@ -288,8 +291,15 @@ def read_h5ad(
         assert mode in {"r", "r+"}
         return read_h5ad_backed(filename, mode)
 
-    if as_sparse_fmt not in (sparse.csr_matrix, sparse.csc_matrix):
-        msg = "Dense formats can only be read to CSR or CSC matrices at this time."
+    if as_sparse_fmt is None:
+        as_sparse_fmt = sparse_class(csr=True)
+    if as_sparse_fmt not in {
+        sparse.csr_matrix,
+        sparse.csc_matrix,
+        sparse.csr_array,
+        sparse.csc_array,
+    }:
+        msg = "Dense formats can only be read to CSR or CSC matrices or arrays at this time."
         raise NotImplementedError(msg)
     as_sparse = [as_sparse] if isinstance(as_sparse, str) else list(as_sparse)
     for i in range(len(as_sparse)):
@@ -418,29 +428,34 @@ def read_dataset(dataset: h5py.Dataset):
 
 @report_read_key_on_error
 def read_dense_as_sparse(
-    dataset: h5py.Dataset, sparse_format: CSMatrix, axis_chunk: int
-):
-    if sparse_format == sparse.csr_matrix:
-        return read_dense_as_csr(dataset, axis_chunk)
-    elif sparse_format == sparse.csc_matrix:
-        return read_dense_as_csc(dataset, axis_chunk)
+    dataset: h5py.Dataset, sparse_format: type[CSMatrix | CSArray], axis_chunk: int
+) -> CSMatrix | CSArray:
+    if issubclass(sparse_format, sparse.csr_matrix | sparse.csr_array):
+        return read_dense_as_csr(dataset, axis_chunk, sparse_format)
+    elif issubclass(sparse_format, sparse.csc_matrix | sparse.csc_array):
+        return read_dense_as_csc(dataset, axis_chunk, sparse_format)
     else:
         msg = f"Cannot read dense array as type: {sparse_format}"
         raise ValueError(msg)
 
 
-def read_dense_as_csr(dataset: h5py.Dataset, axis_chunk: int = 6000):
-    sub_matrices = []
-    for idx in idx_chunks_along_axis(dataset.shape, 0, axis_chunk):
-        dense_chunk = dataset[idx]
-        sub_matrix = sparse.csr_matrix(dense_chunk)
-        sub_matrices.append(sub_matrix)
+def read_dense_as_csr(
+    dataset: h5py.Dataset,
+    axis_chunk: int = 6000,
+    cls: type[sparse.csr_matrix | sparse.csr_array] = sparse.csr_array,
+) -> sparse.csr_matrix | sparse.csr_array:
+    sub_matrices = [
+        cls(dataset[idx]) for idx in idx_chunks_along_axis(dataset.shape, 0, axis_chunk)
+    ]
     return sparse.vstack(sub_matrices, format="csr")
 
 
-def read_dense_as_csc(dataset: h5py.Dataset, axis_chunk: int = 6000):
-    sub_matrices = []
-    for idx in idx_chunks_along_axis(dataset.shape, 1, axis_chunk):
-        sub_matrix = sparse.csc_matrix(dataset[idx])
-        sub_matrices.append(sub_matrix)
+def read_dense_as_csc(
+    dataset: h5py.Dataset,
+    axis_chunk: int = 6000,
+    cls: type[sparse.csc_matrix | sparse.csc_array] = sparse.csc_array,
+) -> sparse.csc_matrix | sparse.csc_array:
+    sub_matrices = [
+        cls(dataset[idx]) for idx in idx_chunks_along_axis(dataset.shape, 1, axis_chunk)
+    ]
     return sparse.hstack(sub_matrices, format="csc")

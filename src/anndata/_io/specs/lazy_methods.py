@@ -14,7 +14,12 @@ from zarr.registry import get_ndbuffer_class
 import anndata as ad
 from anndata import compat
 from anndata._core.file_backing import filename, get_elem_name
-from anndata._core.sparse_dataset import BackedSparseMatrix, get_np_module, is_gpu
+from anndata._core.sparse_dataset import (
+    BackedSparseMatrix,
+    get_np_module,
+    is_gpu,
+    sparse_class,
+)
 from anndata._core.xarray import DS_UNNAMED_INDEX_NAME, Dataset2D, requires_xarray
 from anndata._io.utils import DfChild, df_children, read_df_index
 from anndata.compat import DaskArray, XDataset, XVariable, pandas_as_str
@@ -106,6 +111,8 @@ def _compute_chunk(
     rv = mtx[idx] if isinstance(mtx, h5py.Dataset) else mtx[idx[0], idx[1]]
     if TYPE_CHECKING:  # annotation bug: indexing with slices never returns a scalar
         assert not isinstance(rv, int | float)
+    if isinstance(rv, compat.CSArray) and not compat.DASK_CAN_SPARRAY:
+        rv = sparse_class(csr=rv.format == "csr", dask=True)(rv)
     return rv
 
 
@@ -163,7 +170,9 @@ def read_sparse_as_dask(
     chunk_layout = (
         (chunks_minor, chunks_major) if is_csc else (chunks_major, chunks_minor)
     )
-    memory_format = BackedSparseMatrix.memory_class(csr=not is_csc, gpu=_gpu_meta())
+    memory_format = BackedSparseMatrix.memory_class(
+        csr=not is_csc, gpu=_gpu_meta(), dask=True
+    )
     make_chunk = partial(make_dask_chunk, path_or_sparse_dataset, elem_name)
     da_mtx = da.map_blocks(
         make_chunk,

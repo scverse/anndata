@@ -47,12 +47,11 @@ class SparseCSRContiguousSlice:
     )
 
     def setup_cache(self) -> None:
-        X = sparse.random(
-            10_000,
-            10_000,
+        X = sparse.random_array(
+            (10_000, 10_000),
             density=0.01,
             format="csr",
-            random_state=np.random.default_rng(42),
+            rng=np.random.default_rng(42),
         )
         g = zarr.group(self.filepath)
         write_elem(g, "X", X)
@@ -93,12 +92,11 @@ class SparseCSRDaskConcat:
     param_names = ("join", "fill_value")
 
     def setup_cache(self) -> None:
-        X = sparse.random(
-            10_000,
-            10_000,
+        X = sparse.random_array(
+            (10_000, 10_000),
             density=0.01,
             format="csr",
-            random_state=np.random.default_rng(42),
+            rng=np.random.default_rng(42),
         )
         g = zarr.group(self.filepath)
         write_elem(g, "X", X)
@@ -141,12 +139,11 @@ class SparseCSRDask:
     filepath = "data.zarr"
 
     def setup_cache(self) -> None:
-        X = sparse.random(
-            10_000,
-            10_000,
+        X = sparse.random_array(
+            (10_000, 10_000),
             density=0.01,
             format="csr",
-            random_state=np.random.default_rng(42),
+            rng=np.random.default_rng(42),
         )
         g = zarr.group(self.filepath)
         write_elem(g, "X", X)

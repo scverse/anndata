@@ -13,14 +13,23 @@ from scipy import sparse
 
 import anndata as ad
 from anndata.compat import CSMatrix
-from anndata.tests.helpers import GEN_ADATA_NO_XARRAY_ARGS, assert_equal, gen_adata
+from anndata.tests.helpers import (
+    GEN_ADATA_NO_XARRAY_ARGS,
+    IGNORE_SPMATRIX_DEPRECATION,
+    assert_equal,
+    gen_adata,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
 @pytest.fixture(
-    params=[sparse.csr_matrix, sparse.csc_matrix, np.array],
+    params=[
+        pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        pytest.param(sparse.csc_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        np.array,
+    ],
     ids=["scipy-csr", "scipy-csc", "np-array"],
 )
 def mtx_format(request):
@@ -28,7 +37,10 @@ def mtx_format(request):
 
 
 @pytest.fixture(
-    params=[sparse.csr_matrix, sparse.csc_matrix],
+    params=[
+        pytest.param(sparse.csr_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+        pytest.param(sparse.csc_matrix, marks=IGNORE_SPMATRIX_DEPRECATION),
+    ],
     ids=["scipy-csr", "scipy-csc"],
 )
 def spmtx_format(request):
@@ -93,7 +105,9 @@ def test_sparse_to_dense_inplace(tmp_path: Path, spmtx_format: type[CSMatrix]):
 
 
 def test_sparse_to_dense_errors(tmp_path):
-    adata = ad.AnnData(X=sparse.random(50, 50, format="csr"))
+    adata = ad.AnnData(
+        X=sparse.random_array((50, 50), format="csr", rng=np.random.default_rng())
+    )
     adata.layers["like_X"] = adata.X.copy()
     with pytest.raises(ValueError, match=r"Cannot specify writing"):
         adata.write_h5ad(tmp_path / "failure.h5ad", as_dense=("raw/X",))
