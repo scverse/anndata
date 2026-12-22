@@ -11,7 +11,7 @@ import pandas as pd
 
 from anndata._warnings import warn
 
-from ..compat import XDataArray, XDataset, XVariable, pandas_as_str
+from ..compat import DaskArray, XDataArray, XDataset, XVariable, pandas_as_str
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, KeysView
@@ -440,22 +440,25 @@ class Dataset2D(Mapping[Hashable, "XDataArray | Dataset2D"]):
         if axis != 0:  # pragma: no cover
             msg = f"Only axis 0 is supported, got axis: {axis}"
             raise ValueError(msg)
-        # Dataset.reindex() can't handle ExtensionArrays
-        extension_arrays = {
-            col: data
-            for col, data in self._items()
-            if pd.api.types.is_extension_array_dtype(data.dtype)
-        }
-        el = self.ds.drop_vars(extension_arrays.keys())
-        el = el.reindex({index_dim: index}, method=None, fill_value=fill_value)
-        for col, data in extension_arrays.items():
-            el[col] = XDataArray.from_series(
-                pd.Series(data.data, index=self.index).reindex(
-                    index.rename(self.index.name) if index is not None else index,
-                    fill_value=fill_value,
+        new_index = self.index if index is None else index.rename(self.index.name)
+        indexer = self.index.get_indexer(new_index)
+        # Dataset.reindex() can’t handle ExtensionArrays
+        # or fill numpy `StringDType`: https://github.com/pydata/xarray/issues/10965
+        special: dict[
+            Hashable, XDataArray | tuple[Hashable, np.ndarray | DaskArray]
+        ] = {}
+        for col, data in self._items():
+            if pd.api.types.is_extension_array_dtype(data.dtype):
+                s = pd.Series(data.data, index=self.index)
+                special[col] = XDataArray.from_series(
+                    s.reindex(new_index, fill_value=fill_value)
                 )
-            )
-        return Dataset2D(el)
+            elif isinstance(data.dtype, np.dtypes.StringDType):
+                special[col] = (index_dim, _take_str(data.data, indexer, fill_value))
+        el = self.ds.drop_vars(special.keys()).reindex(
+            {index_dim: index}, method=None, fill_value=fill_value
+        )
+        return Dataset2D(el.assign(special))
 
     # Used "publicly" in src/anndata/_core/merge.py but not intended for public use.
     def _items(self) -> Iterator[tuple[Hashable, XDataArray]]:
@@ -474,3 +477,30 @@ class IlocGetter:
         if isinstance(idx, tuple) and len(idx) == 1:
             idx = idx[0]
         return Dataset2D(self._ds.isel({self._coord: idx}))
+
+
+def _take_str(
+    arr: np.ndarray | DaskArray, indexer: np.ndarray, fill_value: Scalar | None
+) -> np.ndarray | DaskArray:
+    """Reindex a `StringDType` array directly: pandas would make it `object`.
+
+    See https://github.com/pandas-dev/pandas/issues/58503
+    """
+    if not (indexer == -1).any():
+        return arr[indexer]
+    dtype = arr.dtype
+    if pd.isna(fill_value):
+        # no `na_object` to fill with: add one, like `int` → `float`
+        fill_value = (
+            dtype.na_object
+            if isinstance(dtype, np.dtypes.StringDType) and hasattr(dtype, "na_object")
+            else np.nan
+        )
+        dtype = np.dtypes.StringDType(na_object=fill_value)
+    # append the fill value so `-1` picks it (also works if `arr` is empty)
+    fill = np.array([fill_value], dtype=dtype)
+    if isinstance(arr, DaskArray):  # dask can’t auto-chunk `StringDType`
+        import dask.array as da
+
+        fill = da.from_array(fill, chunks=1)
+    return np.concatenate([arr.astype(dtype), fill])[indexer]
