@@ -35,8 +35,12 @@ if TYPE_CHECKING:
 
 class ZarrOrHDF5Wrapper[K: h5py.Dataset | H5AsTypeView | zarr.Array](XZarrArrayWrapper):
     def __init__(self, array: K) -> None:
-        # AstypeView from h5py .astype() lacks chunks attribute
-        self.chunks = getattr(array, "chunks", None)
+        # AstypeView from h5py .astype() lacks chunks attribute, and zarr arrays
+        # with rectilinear chunk grids raise NotImplementedError on .chunks.
+        try:
+            self.chunks = getattr(array, "chunks", None)
+        except NotImplementedError:
+            self.chunks = None
         if isinstance(array, zarr.Array):
             super().__init__(array)
             return
