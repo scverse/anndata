@@ -16,8 +16,11 @@ class Settings(scverse_misc.Settings):
     allow_write_nullable_strings: bool | None = None
     """Whether or not to allow writing of `pd.arrays.[Arrow]StringArray`. When set to `None`, it will be inferred from `pd.options.future.infer_string`. When set to `False` explicitly, we will try writing `string` arrays in the old, non-nullable format."""
 
-    use_sparse_array_on_read: bool = False
-    """Whether or not to use :class:`scipy.sparse.sparray` as the default class when reading in data"""
+    use_sparse_array_on_read: bool = True
+    """Whether or not to use :class:`scipy.sparse.sparray` as the default class when reading in data.
+
+    Lazily read data (:mod:`dask`) only uses :class:`~scipy.sparse.sparray` if dask supports it (≥2025.3).
+    """
 
     min_rows_for_chunked_h5_copy: Annotated[int, Field(gt=0)] = 1000
     """Minimum number of rows at a time to copy when writing out an H5 Dataset to a new location"""

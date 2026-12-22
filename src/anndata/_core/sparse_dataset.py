@@ -19,7 +19,7 @@ from functools import cached_property, singledispatchmethod
 from itertools import accumulate, chain, pairwise
 from math import floor
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple, cast, overload
 
 import h5py
 import numpy as np
@@ -31,6 +31,7 @@ from testing.anndata._doctest import doctest_filterwarnings
 from .. import abc
 from .._settings import settings
 from ..compat import (
+    DASK_CAN_SPARRAY,
     CSArray,
     CSMatrix,
     CupyArray,
@@ -88,6 +89,26 @@ class CompressedVectors[DenseT: DenseType](NamedTuple):
         return cls(data, indices, get_np_module().array(indptr))
 
 
+@overload
+def sparse_class(
+    *, csr: Literal[True], dask: bool = False
+) -> type[ss.csr_matrix | ss.csr_array]: ...
+@overload
+def sparse_class(
+    *, csr: Literal[False], dask: bool = False
+) -> type[ss.csc_matrix | ss.csc_array]: ...
+@overload
+def sparse_class(*, csr: bool, dask: bool = False) -> type[CSMatrix | CSArray]: ...
+def sparse_class(*, csr: bool, dask: bool = False) -> type[CSMatrix | CSArray]:
+    """In-memory (CPU) class for sparse data, following :attr:`~anndata.settings.use_sparse_array_on_read`.
+
+    With `dask=True`, falls back to :class:`~scipy.sparse.spmatrix` if dask doesn’t support sparse arrays.
+    """
+    if settings.use_sparse_array_on_read and (DASK_CAN_SPARRAY or not dask):
+        return ss.csr_array if csr else ss.csc_array
+    return ss.csr_matrix if csr else ss.csc_matrix
+
+
 def _read_dense(
     arr: DenseType | _ArrayStorageType, idx: slice | np.ndarray | EllipsisType
 ) -> DenseType:
@@ -141,12 +162,12 @@ class BackedSparseMatrix[ArrayT: _ArrayStorageType]:
         return self.memory_class(csr=self.format == "csr", gpu=is_gpu())
 
     @staticmethod
-    def memory_class(*, csr: bool, gpu: bool) -> type[SparseMatrixType]:
+    def memory_class(
+        *, csr: bool, gpu: bool, dask: bool = False
+    ) -> type[SparseMatrixType]:
         if gpu:
             return CupyCSRMatrix if csr else CupyCSCMatrix
-        if settings.use_sparse_array_on_read:
-            return ss.csr_array if csr else ss.csc_array
-        return ss.csr_matrix if csr else ss.csc_matrix
+        return sparse_class(csr=csr, dask=dask)
 
     def _construct(
         self,
@@ -471,12 +492,12 @@ class BaseCompressedSparseDataset[GroupT: _GroupStorageType](
             if self.format == "csr":
                 shape = (major_index_size, mtx.shape[1])
                 sub = _index_in_memory(
-                    ss.csr_matrix(vectors, shape=shape), slice(None), col
+                    sparse_class(csr=True)(vectors, shape=shape), slice(None), col
                 )
             else:
                 shape = (mtx.shape[0], major_index_size)
                 sub = _index_in_memory(
-                    ss.csc_matrix(vectors, shape=shape), row, slice(None)
+                    sparse_class(csr=False)(vectors, shape=shape), row, slice(None)
                 )
         # read into memory data if we do not override access methods
         elif not is_sparse_indexing_overridden(self.format, row, col):

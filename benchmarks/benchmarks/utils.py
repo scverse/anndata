@@ -95,30 +95,27 @@ def gen_indexer(adata, dim, index_kind, ratio):
 
 def gen_adata(n_obs, n_var, attr_set):
     if "X-csr" in attr_set:
-        X = sparse.random(
-            n_obs,
-            n_var,
+        X = sparse.random_array(
+            (n_obs, n_var),
             density=0.1,
             format="csr",
-            random_state=np.random.default_rng(42),
+            rng=np.random.default_rng(42),
         )
     elif "X-dense" in attr_set:
-        X = sparse.random(
-            n_obs,
-            n_var,
+        X = sparse.random_array(
+            (n_obs, n_var),
             density=0.1,
             format="csr",
-            random_state=np.random.default_rng(42),
+            rng=np.random.default_rng(42),
         )
         X = X.toarray()
     else:
         # TODO: There's probably a better way to do this
-        X = sparse.random(
-            n_obs,
-            n_var,
+        X = sparse.random_array(
+            (n_obs, n_var),
             density=0,
             format="csr",
-            random_state=np.random.default_rng(42),
+            rng=np.random.default_rng(42),
         )
     adata = AnnData(X)
     if "obs,var" in attr_set:

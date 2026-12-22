@@ -84,9 +84,15 @@ def ondisk_equivalent_adata(
 
     # not float64, so dtype bugs aren’t hidden by numpy’s default
     csr_mem = ad.AnnData(
-        X=sparse.random(M, N, format="csr", density=0.1, dtype=np.float32)
+        X=sparse.random_array(
+            (M, N),
+            format="csr",
+            density=0.1,
+            dtype=np.float32,
+            rng=np.random.default_rng(),
+        )
     )
-    assert isinstance(csr_mem.X, sparse.csr_matrix)
+    assert isinstance(csr_mem.X, sparse.csr_array)
     csc_mem = ad.AnnData(X=csr_mem.X.tocsc())
     dense_mem = ad.AnnData(X=csr_mem.X.toarray())
 
@@ -321,8 +327,8 @@ def test_dataset_append_memory(
     sparse_format: type[CSMatrix | CSArray],
     append_method: Callable[[list[CSMatrix | CSArray]], CSMatrix | CSArray],
 ):
-    a = sparse_format(sparse.random(100, 100))
-    b = sparse_format(sparse.random(100, 100))
+    a = sparse_format(sparse.random_array((100, 100), rng=np.random.default_rng()))
+    b = sparse_format(sparse.random_array((100, 100), rng=np.random.default_rng()))
     f = open_store(diskfmt_store)
     ad.io.write_elem(f, "mtx", a)
     diskmtx = sparse_dataset(subgroup(f, "mtx"))
@@ -337,7 +343,7 @@ def test_dataset_append_memory(
 
 
 def test_append_array_cache_bust(diskfmt_store: Path | MemoryStore):
-    a = sparse.random(100, 100, format="csr")
+    a = sparse.random_array((100, 100), format="csr", rng=np.random.default_rng())
     f = open_store(diskfmt_store)
     ad.io.write_elem(f, "mtx", a)
     ad.io.write_elem(f, "mtx_2", a)
@@ -371,7 +377,7 @@ def test_read_array(
     subset_func,
     subset_func2,
 ):
-    a = sparse_format(sparse.random(100, 100))
+    a = sparse_format(sparse.random_array((100, 100), rng=np.random.default_rng()))
     obs_idx = subset_func(np.arange(100))
     var_idx = subset_func2(np.arange(100))
     f = open_store(diskfmt_store)
@@ -395,8 +401,8 @@ def test_dataset_append_disk(
     sparse_format: type[CSMatrix],
     append_method: Callable[[list[CSMatrix]], CSMatrix],
 ):
-    a = sparse_format(sparse.random(10, 10))
-    b = sparse_format(sparse.random(10, 10))
+    a = sparse_format(sparse.random_array((10, 10), rng=np.random.default_rng()))
+    b = sparse_format(sparse.random_array((10, 10), rng=np.random.default_rng()))
 
     f = open_store(diskfmt_store)
     ad.io.write_elem(f, "a", a)
@@ -424,7 +430,7 @@ def test_lazy_array_cache(
 ):
     elems = {"indptr", "indices", "data"}
     orig_store = MemoryStore()
-    a = sparse_format(sparse.random(10, 10))
+    a = sparse_format(sparse.random_array((10, 10), rng=np.random.default_rng()))
     f = zarr.open_group(orig_store, zarr_format=zarr_write_format)
     ad.io.write_elem(f, "X", a)
     store = AccessTrackingStore(orig_store)
@@ -607,8 +613,12 @@ def test_wrong_shape(
     b_shape: tuple[int, int],
 ):
     path = tmp_path / "test.h5ad"
-    a_mem = sparse.random(*a_shape, format=sparse_format)
-    b_mem = sparse.random(*b_shape, format=sparse_format)
+    a_mem = sparse.random_array(
+        a_shape, format=sparse_format, rng=np.random.default_rng()
+    )
+    b_mem = sparse.random_array(
+        b_shape, format=sparse_format, rng=np.random.default_rng()
+    )
 
     f = h5py.File(path, "a")
 
@@ -623,7 +633,7 @@ def test_wrong_shape(
 
 
 def test_reset_group(diskfmt_store: Path | MemoryStore):
-    base = sparse.random(100, 100, format="csr")
+    base = sparse.random_array((100, 100), format="csr", rng=np.random.default_rng())
 
     f = open_store(diskfmt_store)
 
@@ -636,7 +646,7 @@ def test_reset_group(diskfmt_store: Path | MemoryStore):
 
 def test_wrong_formats(tmp_path: Path):
     path = tmp_path / "test.h5ad"
-    base = sparse.random(100, 100, format="csr")
+    base = sparse.random_array((100, 100), format="csr", rng=np.random.default_rng())
 
     f = h5py.File(path, "a")
 
@@ -645,12 +655,19 @@ def test_wrong_formats(tmp_path: Path):
     assert isinstance(disk_mtx, BaseCompressedSparseDataset)
     pre_checks = disk_mtx.to_memory()
 
-    csc = sparse.random(100, 100, format="csc")
+    csc = sparse.random_array((100, 100), format="csc", rng=np.random.default_rng())
     assert isinstance(csc, sparse.csc_matrix)
     with pytest.raises(ValueError, match="must have same format"):
         disk_mtx.append(csc)
     with pytest.raises(ValueError, match="must have same format"):
-        disk_mtx.append(cast("CSMatrix", sparse.random(100, 100, format="coo")))
+        disk_mtx.append(
+            cast(
+                "CSMatrix",
+                sparse.random_array(
+                    (100, 100), format="coo", rng=np.random.default_rng()
+                ),
+            )
+        )
     with pytest.raises(NotImplementedError):
         disk_mtx.append(cast("CSMatrix", np.random.random((100, 100))))
     if isinstance(f, zarr.Group):
@@ -673,7 +690,7 @@ def test_wrong_formats(tmp_path: Path):
 
 
 def test_anndata_sparse_compat(diskfmt_store: Path | MemoryStore):
-    base = sparse.random(100, 100, format="csr")
+    base = sparse.random_array((100, 100), format="csr", rng=np.random.default_rng())
 
     f = open_store(diskfmt_store)
 
@@ -683,7 +700,7 @@ def test_anndata_sparse_compat(diskfmt_store: Path | MemoryStore):
 
 
 def test_write(diskfmt_store: Path | MemoryStore):
-    base = sparse.random(10, 10, format="csr")
+    base = sparse.random_array((10, 10), format="csr", rng=np.random.default_rng())
 
     f = open_store(diskfmt_store)
 

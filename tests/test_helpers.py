@@ -141,7 +141,7 @@ def test_assert_equal():
 
     assert_equal(adata.obs, adata.obs.copy(), exact=True)
 
-    csr = sparse.random(100, 100, format="csr")
+    csr = sparse.random_array((100, 100), format="csr", rng=np.random.default_rng())
     csc = csr.tocsc()
     dense = csr.toarray()
     assert_equal(csr, csc)
@@ -268,7 +268,9 @@ def test_assert_equal_dask_sparse_arrays() -> None:
     import dask.array as da
     from scipy import sparse
 
-    x = sparse.random(10, 10, format="csr", density=0.1)
+    x = sparse.random_array(
+        (10, 10), format="csr", density=0.1, rng=np.random.default_rng()
+    )
     y = da.from_array(asarray(x))
 
     assert_equal(x, y)

@@ -47,17 +47,23 @@ def adata(request):
 
 def test_transpose_doesnt_copy():
     adata = ad.AnnData(
-        sparse.random(50, 20, format="csr"),
+        sparse.random_array((50, 20), format="csr", rng=np.random.default_rng()),
         layers={
-            "sparse": sparse.random(50, 20, format="csc"),
+            "sparse": sparse.random_array(
+                (50, 20), format="csc", rng=np.random.default_rng()
+            ),
             "dense": np.random.rand(50, 20),
         },
         obsm={
-            "sparse": sparse.random(50, 10, format="csc"),
+            "sparse": sparse.random_array(
+                (50, 10), format="csc", rng=np.random.default_rng()
+            ),
             "dense": np.random.rand(50, 10),
         },
         obsp={
-            "sparse": sparse.random(50, 50, format="csc"),
+            "sparse": sparse.random_array(
+                (50, 50), format="csc", rng=np.random.default_rng()
+            ),
             "dense": np.random.rand(50, 50),
         },
     )

@@ -5,6 +5,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 import h5py
+import numpy as np
 import pandas as pd
 import pytest
 import scipy.sparse as sp
@@ -111,7 +112,7 @@ def test_write_dispatched_csr_dataset(sparse_format: Literal["csr", "csc"]):
     ad.io.write_elem(
         zarr.open_group(store, mode="w"),
         "/",
-        sp.random(10, 10, format=sparse_format),
+        sp.random_array((10, 10), format=sparse_format, rng=np.random.default_rng()),
     )
     X = ad.io.sparse_dataset(zarr.open_group(store))
 

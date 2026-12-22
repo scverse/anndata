@@ -93,7 +93,9 @@ def test_sparse_to_dense_inplace(tmp_path: Path, spmtx_format: type[CSMatrix]):
 
 
 def test_sparse_to_dense_errors(tmp_path):
-    adata = ad.AnnData(X=sparse.random(50, 50, format="csr"))
+    adata = ad.AnnData(
+        X=sparse.random_array((50, 50), format="csr", rng=np.random.default_rng())
+    )
     adata.layers["like_X"] = adata.X.copy()
     with pytest.raises(ValueError, match=r"Cannot specify writing"):
         adata.write_h5ad(tmp_path / "failure.h5ad", as_dense=("raw/X",))

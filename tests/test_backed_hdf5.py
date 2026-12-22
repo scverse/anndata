@@ -117,7 +117,13 @@ def test_read_write_X(
     orig_pth = tmp_path / "orig.h5ad"
     backed_pth = tmp_path / "backed.h5ad"
 
-    orig = ad.AnnData(mtx_format(asarray(sparse.random(10, 10, format="csr"))))
+    orig = ad.AnnData(
+        mtx_format(
+            asarray(
+                sparse.random_array((10, 10), format="csr", rng=np.random.default_rng())
+            )
+        )
+    )
     orig.write(orig_pth)
 
     backed = ad.read_h5ad(orig_pth, backed=backed_mode)
@@ -131,7 +137,9 @@ def test_read_write_X(
 def test_backed_view(tmp_path: Path, backed_mode: Literal["r+", "r", False]):
     orig_pth = tmp_path / "orig.h5ad"
 
-    orig = ad.AnnData(sparse.random(100, 10, format="csr"))
+    orig = ad.AnnData(
+        sparse.random_array((100, 10), format="csr", rng=np.random.default_rng())
+    )
     orig.write(orig_pth)
 
     adata = ad.read_h5ad(orig_pth, backed=backed_mode)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from itertools import repeat
 
+import numpy as np
 import pandas as pd
 import pytest
 from scipy import sparse
@@ -35,7 +36,7 @@ def test_adata_unique_indices() -> None:
     var_index = pd.Index(repeat("b", n), name="var")
 
     adata = ad.AnnData(
-        X=sparse.random(m, n, format="csr"),
+        X=sparse.random_array((m, n), format="csr", rng=np.random.default_rng()),
         obs=gen_typed_df(m, index=obs_index),
         var=gen_typed_df(n, index=var_index),
         obsm={"df": gen_typed_df(m, index=obs_index)},

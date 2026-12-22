@@ -26,7 +26,12 @@ from anndata import AnnData, Raw
 from anndata._core import views
 from anndata._core.index import _normalize_indices
 from anndata._core.merge import intersect_keys
-from anndata._core.sparse_dataset import _CSCDataset, _CSRDataset, sparse_dataset
+from anndata._core.sparse_dataset import (
+    _CSCDataset,
+    _CSRDataset,
+    sparse_class,
+    sparse_dataset,
+)
 from anndata._core.storage import _check_x_and_layers_are_2d_on_write
 from anndata._io.utils import (
     IndexedLayout,
@@ -338,7 +343,10 @@ def read_partial(  # noqa: PLR0913
         if X:
             result["X"] = read_elem_partial(f["X"], indices=(obs_idx, var_idx))
         else:
-            result["X"] = sparse.csr_matrix((len(result["obs"]), len(result["var"])))
+            result["X"] = sparse_class(csr=True)((
+                len(result["obs"]),
+                len(result["var"]),
+            ))
         if "obsm" in f:
             result["obsm"] = _read_partial(
                 f["obsm"], items=obsm, indices=(obs_idx, slice(None))

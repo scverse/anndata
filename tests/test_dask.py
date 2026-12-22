@@ -330,8 +330,8 @@ def test_dask_to_disk_view(
     diskfmt: Literal["h5ad", "zarr"],
     diskfmt_store: Path | MemoryStore,
 ) -> None:
-    random_state = np.random.default_rng()
-    arr = random_state.binomial(100, 0.005, (20, 15)).astype("float32")
+    rng = np.random.default_rng()
+    arr = rng.binomial(100, 0.005, (20, 15)).astype("float32")
 
     # TODO: need to change type for cupy
     orig = ad.AnnData(to_dask(arr))

@@ -77,7 +77,9 @@ def test_fail_on_non_csr_csc_matrix_gpu():
     ],
 )
 def test_get_with_zarr_gpu(index: slice | np.ndarray):
-    adata = AnnData(X=sparse.random(50, 100, format="csr"))
+    adata = AnnData(
+        X=sparse.random_array((50, 100), format="csr", rng=np.random.default_rng())
+    )
     store = MemoryStore()
     # compressor None because there are no GPU compressors right now
     ad.io.write_zarr(store, adata, compressor=None)

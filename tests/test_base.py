@@ -213,7 +213,9 @@ def test_error_create_from_multiindex_df(attr):
 
 
 def test_create_from_sparse_df():
-    s = sp.random(20, 30, density=0.2, format="csr")
+    s = sp.random_array(
+        (20, 30), density=0.2, format="csr", rng=np.random.default_rng()
+    )
     obs_names = [f"obs{i}" for i in range(20)]
     var_names = [f"var{i}" for i in range(30)]
     df = pd.DataFrame.sparse.from_spmatrix(s, index=obs_names, columns=var_names)

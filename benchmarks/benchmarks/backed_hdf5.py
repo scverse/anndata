@@ -14,12 +14,8 @@ class BackedHDF5Indexing:
     params = ("sparse",)
 
     def setup_cache(self) -> None:
-        X_sparse = sparse.random(
-            10000,
-            50000,
-            density=0.01,
-            format="csr",
-            random_state=np.random.default_rng(42),
+        X_sparse = sparse.random_array(
+            (10000, 50000), density=0.01, format="csr", rng=np.random.default_rng(42)
         )
         for X, arr_type in [
             (X_sparse, "sparse"),

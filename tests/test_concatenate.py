@@ -337,7 +337,9 @@ def test_concatenate_dense():
 def test_concatenate_layers(array_type, join_type):
     adatas = []
     for _ in range(5):
-        a = array_type(sparse.random(100, 200, format="csr"))
+        a = array_type(
+            sparse.random_array((100, 200), format="csr", rng=np.random.default_rng())
+        )
         adatas.append(AnnData(X=a, layers={"a": a}))
 
     merged = concat(adatas, join=join_type)
@@ -498,7 +500,9 @@ def test_concat_annot_join(obsm_adatas, join_type):
 def test_concatenate_layers_misaligned(array_type, join_type):
     adatas = []
     for _ in range(5):
-        a = array_type(sparse.random(100, 200, format="csr"))
+        a = array_type(
+            sparse.random_array((100, 200), format="csr", rng=np.random.default_rng())
+        )
         adata = AnnData(X=a, layers={"a": a})
         adatas.append(
             adata[:, np.random.choice(adata.var_names, 150, replace=False)].copy()
@@ -513,7 +517,11 @@ def test_concatenate_layers_outer(array_type, fill_val):
     # Testing that issue #368 is fixed
     a = AnnData(
         X=np.ones((10, 20)),
-        layers={"a": array_type(sparse.random(10, 20, format="csr"))},
+        layers={
+            "a": array_type(
+                sparse.random_array((10, 20), format="csr", rng=np.random.default_rng())
+            )
+        },
     )
     b = AnnData(X=np.ones((10, 20)))
 
@@ -842,7 +850,7 @@ def test_concatenate_awkward(join_type):
     [
         pd.DataFrame({"a": [4, 5, 6], "b": ["foo", "bar", "baz"]}, index=list("cde")),
         np.ones((3, 2)),
-        sparse.random(3, 100, format="csr"),
+        sparse.random_array((3, 100), format="csr", rng=np.random.default_rng()),
     ],
 )
 def test_awkward_does_not_mix(join_type, other):
@@ -882,7 +890,11 @@ def test_pairwise_concat(axis_name, array_type):
     alt_attr = f"{alt_axis_name}p"
 
     def gen_axis_array(m):
-        return array_type(sparse.random(m, m, format="csr", density=0.1))
+        return array_type(
+            sparse.random_array(
+                (m, m), format="csr", density=0.1, rng=np.random.default_rng()
+            )
+        )
 
     adatas = {
         k: AnnData(
@@ -937,7 +949,12 @@ def test_nan_merge(axis_name, join_type, array_type):
     # TODO: Revert to https://github.com/scverse/anndata/blob/71fdf821919fc5ff3c864dc74c4432c370573984/tests/test_concatenate.py#L961-L970 after https://github.com/scipy/scipy/pull/23626.
     # The need for this handling arose as a result of
     # https://github.com/dask/dask/pull/11755/files#diff-65211e64fa680da306e9612b92c60f557365507d46486325f0e7e04359bce64fR456-R459
-    sparse_arr = sparse.random(adata_shape[alt_axis], 10, density=0.1, format="csr")
+    sparse_arr = sparse.random_array(
+        (adata_shape[alt_axis], 10),
+        density=0.1,
+        format="csr",
+        rng=np.random.default_rng(),
+    )
     sparse_arr_nan = sparse_arr.copy()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", category=sparse.SparseEfficiencyWarning)
@@ -1085,8 +1102,10 @@ def gen_list(n):
 
 
 def gen_sparse(n):
-    return sparse.random(
-        np.random.randint(1, 100), np.random.randint(1, 100), format="csr"
+    return sparse.random_array(
+        (np.random.randint(1, 100), np.random.randint(1, 100)),
+        format="csr",
+        rng=np.random.default_rng(),
     )
 
 
@@ -1702,7 +1721,9 @@ def test_concat_different_types_dask(merge_strategy, array_type):
 
     import anndata as ad
 
-    varm_array = sparse.random(5, 20, density=0.5, format="csr")
+    varm_array = sparse.random_array(
+        (5, 20), density=0.5, format="csr", rng=np.random.default_rng()
+    )
 
     ad1 = ad.AnnData(X=np.ones((5, 5)), varm={"a": varm_array})
     ad1_other = ad.AnnData(X=np.ones((5, 5)), varm={"a": array_type(varm_array)})
@@ -1812,7 +1833,9 @@ def test_error_on_mixed_device():
         obs=pd.DataFrame(index=[f"cell_{i:02d}" for i in range(20, 30)]),
     )
     sparse_adata = AnnData(
-        sparse.random(10, 10, format="csr", density=0.2),
+        sparse.random_array(
+            (10, 10), format="csr", density=0.2, rng=np.random.default_rng()
+        ),
         obs=pd.DataFrame(index=[f"cell_{i:02d}" for i in range(30, 40)]),
     )
 
@@ -1869,7 +1892,9 @@ def test_concat_dask_sparse_matches_memory(
 ):
     import dask.array as da
 
-    X = sparse.random(50, 20, density=0.5, format=format)
+    X = sparse.random_array(
+        (50, 20), density=0.5, format=format, rng=np.random.default_rng()
+    )
     X_dask = da.from_array(
         X,
         chunks=(
@@ -1920,7 +1945,13 @@ def test_1d_concat() -> None:
 
 
 def test_concat_sparse_non_numeric_fill_value() -> None:
-    a = AnnData(sparse.random(3, 2, format="csr"), var=pd.DataFrame(index=["a", "b"]))
-    b = AnnData(sparse.random(3, 2, format="csr"), var=pd.DataFrame(index=["b", "c"]))
+    a = AnnData(
+        sparse.random_array((3, 2), format="csr", rng=np.random.default_rng()),
+        var=pd.DataFrame(index=["a", "b"]),
+    )
+    b = AnnData(
+        sparse.random_array((3, 2), format="csr", rng=np.random.default_rng()),
+        var=pd.DataFrame(index=["b", "c"]),
+    )
     with pytest.raises(TypeError, match=r"only be filled with numbers"):
         concat([a, b], join="outer", fill_value="x")

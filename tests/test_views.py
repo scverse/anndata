@@ -199,7 +199,11 @@ def test_modify_view_component(
     subtests: pytest.Subtests,
 ):
     mapping: dict[str, Any] = {
-        mapping_name: dict(m=matrix_type(asarray(sparse.random(10, 10))))
+        mapping_name: dict(
+            m=matrix_type(
+                asarray(sparse.random_array((10, 10), rng=np.random.default_rng()))
+            )
+        )
     }
     adata = ad.AnnData(np.zeros((10, 10)), **mapping)
     # jax immutability case
@@ -388,7 +392,11 @@ def test_set_varm(adata):
 #       or just the behaviour we’ve had for a while
 @IGNORE_SPARSE_EFFICIENCY_WARNING
 def test_not_set_subset_X(matrix_type_base, subset_func):
-    adata = ad.AnnData(matrix_type_base(asarray(sparse.random(20, 20))))
+    adata = ad.AnnData(
+        matrix_type_base(
+            asarray(sparse.random_array((20, 20), rng=np.random.default_rng()))
+        )
+    )
 
     is_jax = jnp is not None and isinstance(adata.X, jnp.ndarray)
 
@@ -424,7 +432,11 @@ def test_not_set_subset_X(matrix_type_base, subset_func):
 #       or just the behaviour we’ve had for a while
 @IGNORE_SPARSE_EFFICIENCY_WARNING
 def test_not_set_subset_X_dask(matrix_type_no_gpu, subset_func):
-    adata = ad.AnnData(matrix_type_no_gpu(asarray(sparse.random(20, 20))))
+    adata = ad.AnnData(
+        matrix_type_no_gpu(
+            asarray(sparse.random_array((20, 20), rng=np.random.default_rng()))
+        )
+    )
     init_hash = tokenize(adata)
     orig_X_val = adata.X.copy()
     while True:

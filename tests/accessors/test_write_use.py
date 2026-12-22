@@ -47,7 +47,7 @@ def adata() -> ad.AnnData:
         var=pd.DataFrame({"c": np.arange(3.0)}, index=var_names),
         layers={"l": rng.random((5, 3))},
         obsm={"o": rng.random((5, 2))},
-        obsp={"p": sparse.random(5, 5, format="csr", rng=rng)},
+        obsp={"p": sparse.random_array((5, 5), format="csr", rng=rng)},
         uns={"d": {"k": 1}},
     )
 
@@ -145,7 +145,7 @@ def test_write_elem(
     modified.layers["l"] = rng.random((5, 3))
     modified.layers["new"] = rng.random((5, 3))
     modified.obsm["o"] = rng.random((5, 2))
-    modified.obsp["p"] = sparse.random(5, 5, format="csr", rng=rng)
+    modified.obsp["p"] = sparse.random_array((5, 5), format="csr", rng=rng)
     _write(modified, diskfmt_store, diskfmt, use=use)
 
     expected = adata.copy()
