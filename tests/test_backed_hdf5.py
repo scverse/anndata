@@ -295,6 +295,36 @@ def test_to_memory_full(
     assert_equal(mem_adata, backed_adata.to_memory())
 
 
+def test_backed_no_X(tmp_path: Path, backing_h5ad: Path):
+    other_pth = tmp_path / "other.h5ad"
+    adata = gen_adata((15, 10), **GEN_ADATA_DASK_ARGS)
+    adata.write_h5ad(other_pth)
+    del adata.X
+    adata.write_h5ad(backing_h5ad)
+
+    backed = ad.read_h5ad(backing_h5ad, backed="r")
+    assert backed.X is None
+    assert backed.layers.keys() == adata.layers.keys()
+    assert len(backed.layers) == len(adata.layers)
+    assert backed[:2].to_memory().X is None
+    assert_equal(adata, backed.to_memory())
+    assert_equal(adata, backed.copy(tmp_path / "copy.h5ad").to_memory())
+
+    # The `X` of an overwritten file must not survive
+    backed.write_h5ad(other_pth)
+    assert ad.read_h5ad(other_pth).X is None
+
+
+def test_backed_layers_closed_file(backing_h5ad: Path):
+    gen_adata((15, 10), **GEN_ADATA_DASK_ARGS).write_h5ad(backing_h5ad)
+    backed = ad.read_h5ad(backing_h5ad, backed="r")
+    backed.file.close()
+
+    assert None in backed.layers
+    assert len(backed.layers) == len(list(backed.layers))
+    assert not backed.file.is_open
+
+
 def test_double_index(adata: ad.AnnData, backing_h5ad: Path):
     adata_mem = adata.to_memory(copy=True)
     adata_mem.strings_to_categoricals()

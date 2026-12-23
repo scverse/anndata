@@ -453,8 +453,13 @@ class Layers(AlignedActual[TwoDIdx, str | None, "AlignedArray"], LayersBase):
             None not in self._data and self._anndata_parent.filename is not None
         )
 
+    @property
+    def _has_backed_x(self) -> bool:
+        """Whether the parent is backed by a file that contains `X`."""
+        return self.isbacked and self._anndata_parent.file.has_x
+
     def __getitem__(self, key: str | None) -> AlignedArray | None:
-        if key is None and self.isbacked:
+        if key is None and self._has_backed_x:
             parent = self._anndata_parent
             if not parent.file.is_open:
                 parent.file.open()
@@ -463,18 +468,18 @@ class Layers(AlignedActual[TwoDIdx, str | None, "AlignedArray"], LayersBase):
 
     def __iter__(self) -> Iterator[str | None]:
         keys_iter = super().__iter__()
-        if self.isbacked:
+        if self._has_backed_x:
             yield from chain([None], keys_iter)
         yield from keys_iter
 
     def __len__(self) -> int:
         data_length = super().__len__()
-        if self.isbacked:
+        if self._has_backed_x:
             return data_length + 1
         return data_length
 
     def __contains__(self, key: object) -> bool:
-        if key is None and self.isbacked:
+        if key is None and self._has_backed_x:
             return True
         return super().__contains__(key)
 
