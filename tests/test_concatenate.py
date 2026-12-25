@@ -1913,6 +1913,30 @@ def test_concat_dask_sparse_matches_memory(
     assert_equal(res_in_memory, res_dask)
 
 
+@pytest.mark.parametrize("dtype", ["bool", "uint8", "int64"])
+@pytest.mark.parametrize("fill_value", [None, -1])
+def test_concat_dask_fill_value_does_not_fit_dtype(
+    axis_name: Literal["obs", "var"], dtype: str, fill_value: Literal[-1] | None
+):
+    import dask.array as da
+
+    off_axis = "var" if axis_name == "obs" else "obs"
+    X = np.ones((3, 3), dtype=dtype)
+
+    def concat_outer(x: np.ndarray | da.Array) -> np.ndarray:
+        adatas = [AnnData(x), AnnData(x)]
+        for adata, names in zip(adatas, ("abc", "bcd"), strict=True):
+            setattr(adata, f"{off_axis}_names", list(names))
+        res = concat(adatas, join="outer", axis=axis_name, fill_value=fill_value)
+        res_x = res.to_memory().X
+        assert isinstance(res_x, np.ndarray)
+        return res_x
+
+    in_memory, dask = concat_outer(X), concat_outer(da.from_array(X))
+    assert dask.dtype == in_memory.dtype
+    np.testing.assert_array_equal(dask, in_memory)
+
+
 def test_1d_concat() -> None:
     adata = AnnData(np.ones((5, 20)), obsm={"1d-array": np.ones(5)})
     concated = concat([adata, adata])
