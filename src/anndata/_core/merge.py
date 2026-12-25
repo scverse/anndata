@@ -654,6 +654,12 @@ class Reindexer:
         sub_el = _subset(el, make_slice(indexer, axis, len(shape)))
 
         if is_outer:
+            # e.g. NaN in an integer or boolean array
+            fill_dtype = np.asarray(fill_value).dtype
+            if fill_value != 0 and not np.can_cast(
+                fill_dtype, sub_el.dtype, "same_kind"
+            ):
+                sub_el = sub_el.astype(np.result_type(sub_el.dtype, fill_dtype))
             # TODO: Remove this condition once https://github.com/dask/dask/pull/12078 is released
             if is_sparse_sub and np.isscalar(fill_value):
                 fill_value = np.array([[fill_value]])
