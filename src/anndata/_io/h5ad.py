@@ -129,6 +129,8 @@ def write_h5ad(  # noqa: PLR0912
                         dataset_kwargs=dataset_kwargs,
                         compat=compat,
                     )
+                else:
+                    f.pop("X", None)
                 elem = {k: v for k, v in elem.items() if k is not None}
 
             write_elem(

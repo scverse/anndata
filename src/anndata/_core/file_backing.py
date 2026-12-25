@@ -41,6 +41,7 @@ class AnnDataFileManager:
             self.filename = filename(file_obj)
             self._filemode = file_obj.mode
             self._file = file_obj
+            self._has_x = "X" in self
         else:
             self.filename = file_name
             self._filemode = file_mode
@@ -96,6 +97,13 @@ class AnnDataFileManager:
         del self._open_file[key]
 
     @property
+    def has_x(self) -> bool:
+        """Whether the file contains `X`. Does not reopen a closed file."""
+        if self.is_open:
+            self._has_x = "X" in self
+        return self._has_x
+
+    @property
     def filename(self) -> Path | None:
         return self._filename
 
@@ -116,6 +124,7 @@ class AnnDataFileManager:
             msg = "Cannot open backing file if backing not initialized."
             raise ValueError(msg)
         self._file = h5py.File(self.filename, self._filemode)
+        self._has_x = "X" in self
 
     def close(self) -> None:
         """Close the backing file, remember filename, do *not* change to memory mode."""

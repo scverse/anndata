@@ -631,6 +631,8 @@ class AnnData:  # noqa: PLW1641
         if self.isbacked:
             if not self.file.is_open:
                 self.file.open()
+            if "X" not in self.file:
+                return None
             X = _on_disk_x(self.file["X"])
             # This is so that we can index into a backed dense dataset with
             # indices that aren’t strictly increasing
