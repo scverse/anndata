@@ -1922,19 +1922,19 @@ def test_concat_dask_fill_value_does_not_fit_dtype(
 
     off_axis = "var" if axis_name == "obs" else "obs"
     X = np.ones((3, 3), dtype=dtype)
-    annots = [{off_axis: pd.DataFrame(index=list(names))} for names in ("abc", "bcd")]
 
-    in_memory, dask = (
-        concat(
-            [AnnData(x, **annot) for annot in annots],
-            join="outer",
-            axis=axis_name,
-            fill_value=fill_value,
-        ).X
-        for x in (X, da.from_array(X))
-    )
+    def concat_outer(x: np.ndarray | da.Array) -> np.ndarray:
+        adatas = [AnnData(x), AnnData(x)]
+        for adata, names in zip(adatas, ("abc", "bcd"), strict=True):
+            setattr(adata, f"{off_axis}_names", list(names))
+        res = concat(adatas, join="outer", axis=axis_name, fill_value=fill_value)
+        res_x = res.to_memory().X
+        assert isinstance(res_x, np.ndarray)
+        return res_x
+
+    in_memory, dask = concat_outer(X), concat_outer(da.from_array(X))
     assert dask.dtype == in_memory.dtype
-    np.testing.assert_array_equal(dask.compute(), in_memory)
+    np.testing.assert_array_equal(dask, in_memory)
 
 
 def test_1d_concat() -> None:
