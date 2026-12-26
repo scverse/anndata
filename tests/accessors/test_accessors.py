@@ -557,14 +557,14 @@ def test_multi_acc_slicing(adata: AnnData) -> None:
     assert chain_sliced == sliced
 
     # Setting on sliced accessor
-    orig = adata.obsm["umap"].copy()
+    orig = np.array(adata.obsm["umap"])
     new_col = np.ones((adata.n_obs, 1))
     adata[sliced] = new_col
     np.testing.assert_array_equal(adata.obsm["umap"][:, :1], new_col)
 
     # Setting on chained AdRef
     adata[ref0] = 42.0
-    assert np.all(adata.obsm["umap"][:, 0] == 42.0)
+    np.testing.assert_array_equal(adata.obsm["umap"][:, 0], 42.0)
     adata.obsm["umap"] = orig
 
 
@@ -572,7 +572,9 @@ def test_multi_acc_non_iterable() -> None:
     from anndata.acc import A
 
     with pytest.raises(TypeError, match="not iterable"):
-        iter(A.obsm["umap"])
+        for _ in A.obsm["umap"]:
+            pass
 
     with pytest.raises(TypeError, match="not iterable"):
-        iter(A.obsm)
+        for _ in A.obsm:
+            pass

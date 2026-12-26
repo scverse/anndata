@@ -716,7 +716,7 @@ class MultiAcc[R: AdRef[int, AnnDataLikeMetadataOnly]](
     col_slice: slice | None = None
     """Optional column slice restricting this accessor, e.g. `A.obsm['pca'][:, :30]`."""
 
-    __match_args__: ClassVar = ("dim", "k")
+    __match_args__: ClassVar = ("dim", "k")  # ty: ignore[incompatible-attribute-override]
 
     @staticmethod
     def process_idx(i: object, /) -> int:
@@ -824,7 +824,7 @@ class MultiAcc[R: AdRef[int, AnnDataLikeMetadataOnly]](
                 getattr(self.container(data), f"{self.dim}m")[self.k]
             )
             if isinstance(full, pd.DataFrame):
-                full.iloc[:, self.col_slice] = value
+                full.iloc[:, self.col_slice] = value  # ty: ignore[invalid-assignment]
             else:
                 full[:, self.col_slice] = value
             return
@@ -838,7 +838,7 @@ class MultiAcc[R: AdRef[int, AnnDataLikeMetadataOnly]](
             raise IndexError(msg)
         target_col = r[i]
         if isinstance(full, pd.DataFrame):
-            full.iloc[:, target_col] = value
+            full.iloc[:, target_col] = value  # ty: ignore[invalid-assignment]
         else:
             full[:, target_col] = value
 
