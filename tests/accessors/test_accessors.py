@@ -522,3 +522,57 @@ def test_resolve_vec_mismatch_not_strict(
     spec: str, *, vec: Literal[True, False]
 ) -> None:
     assert A.resolve(spec, strict=False, vec=vec) is None
+
+
+def test_multi_acc_slicing(adata: AnnData) -> None:
+    from anndata.acc import A
+
+    # Slicing accessor
+    sliced = A.obsm["umap"][:, :1]
+    assert repr(sliced) == "A.obsm['umap'][:, :1]"
+    assert eval(repr(sliced)) == sliced
+    assert sliced in adata
+
+    # Sliced matrix get
+    sliced_arr = adata[sliced]
+    assert sliced_arr.shape == (adata.n_obs, 1)
+    np.testing.assert_array_equal(sliced_arr, adata.obsm["umap"][:, :1])
+
+    # Chained indexing
+    ref0 = sliced[:, 0]
+    assert repr(ref0) == "A.obsm['umap'][:, :1][:, 0]"
+    assert eval(repr(ref0)) == ref0
+    assert ref0 in adata
+    np.testing.assert_array_equal(adata[ref0], adata.obsm["umap"][:, 0])
+
+    # Out of range indexing on sliced accessor
+    ref_out = sliced[:, 1]
+    assert ref_out not in adata
+    with pytest.raises(IndexError, match="out of range"):
+        _ = adata[ref_out]
+
+    # Chained slicing
+    chain_sliced = A.obsm["umap"][:, :2][:, :1]
+    assert repr(chain_sliced) == "A.obsm['umap'][:, :1]"
+    assert chain_sliced == sliced
+
+    # Setting on sliced accessor
+    orig = adata.obsm["umap"].copy()
+    new_col = np.ones((adata.n_obs, 1))
+    adata[sliced] = new_col
+    np.testing.assert_array_equal(adata.obsm["umap"][:, :1], new_col)
+
+    # Setting on chained AdRef
+    adata[ref0] = 42.0
+    assert np.all(adata.obsm["umap"][:, 0] == 42.0)
+    adata.obsm["umap"] = orig
+
+
+def test_multi_acc_non_iterable() -> None:
+    from anndata.acc import A
+
+    with pytest.raises(TypeError, match="not iterable"):
+        iter(A.obsm["umap"])
+
+    with pytest.raises(TypeError, match="not iterable"):
+        iter(A.obsm)
