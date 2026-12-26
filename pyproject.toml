@@ -314,8 +314,6 @@ filterwarnings = [
 ]
 # When `--strict-warnings` is used, all warnings are treated as errors, except those:
 filterwarnings_when_strict = [
-    "default::anndata._warnings.ImplicitModificationWarning",
-    "default:Transforming to str index:UserWarning",
     "default:(Observation|Variable) names are not unique. To make them unique:UserWarning",
     "default::scipy.sparse.SparseEfficiencyWarning",
     "default::dask.array.core.PerformanceWarning",
