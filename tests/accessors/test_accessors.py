@@ -5,7 +5,7 @@ import importlib.resources
 import json
 import re
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import jsonschema
 import numpy as np
@@ -572,9 +572,9 @@ def test_multi_acc_non_iterable() -> None:
     from anndata.acc import A
 
     with pytest.raises(TypeError, match="not iterable"):
-        for _ in A.obsm["umap"]:
+        for _ in cast("Any", A.obsm["umap"]):
             pass
 
     with pytest.raises(TypeError, match="not iterable"):
-        for _ in A.obsm:
+        for _ in cast("Any", A.obsm):
             pass
