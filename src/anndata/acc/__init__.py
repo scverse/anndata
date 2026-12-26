@@ -742,7 +742,7 @@ class MultiAcc[R: AdRef[int, AnnDataLikeMetadataOnly]](
         | tuple[slice, slice]
         | IdxMultiList,
         /,
-    ) -> R | Self | list[R]:
+    ) -> R | Self | list[R]:  # ty: ignore[incompatible-method-override]
         # TODO: add docstring once sphinx-autodoc-typehints can render `pd.Index[int]` in `IdxMultiList`
         idx = _drop_multi_slice(i)
         if isinstance(idx, slice):
