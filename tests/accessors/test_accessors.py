@@ -567,6 +567,59 @@ def test_multi_acc_slicing(adata: AnnData) -> None:
     np.testing.assert_array_equal(adata.obsm["umap"][:, 0], 42.0)
     adata.obsm["umap"] = orig
 
+    # Slicing with step and negative indices
+    step_sliced = A.obsm["umap"][:, 0:2:1]
+    assert repr(step_sliced) == "A.obsm['umap'][:, 0:2:1]"
+    assert eval(repr(step_sliced)) == step_sliced
+
+    neg_chained = A.obsm["umap"][:, 0:2][:, -1]
+    assert repr(neg_chained) == "A.obsm['umap'][:, 0:2][:, -1]"
+    assert neg_chained in adata
+    np.testing.assert_array_equal(adata[neg_chained], adata.obsm["umap"][:, 1])
+
+    # Out of range on chained negative indexing
+    with pytest.raises(IndexError, match="out of range"):
+        _ = adata[A.obsm["umap"][:, 0:2][:, -3]]
+
+    # Empty slice has 0 cols and cannot index
+    empty_sliced = A.obsm["umap"][:, 0:0]
+    assert empty_sliced not in adata
+    with pytest.raises(IndexError, match="out of range"):
+        _ = adata[empty_sliced[:, 0]]
+
+
+def test_multi_acc_slicing_dataframe(adata: AnnData) -> None:
+    from anndata.acc import A
+
+    # Slicing on DataFrame in varm
+    sliced_df = A.varm["df"][:, :1]
+    assert repr(sliced_df) == "A.varm['df'][:, :1]"
+    assert eval(repr(sliced_df)) == sliced_df
+    assert sliced_df in adata
+
+    # Sliced DataFrame get
+    df_arr = adata[sliced_df]
+    assert df_arr.shape == (adata.n_vars, 1)
+    pd.testing.assert_frame_equal(df_arr, adata.varm["df"].iloc[:, :1])
+
+    # Chained indexing on sliced DataFrame
+    ref_df0 = sliced_df[:, 0]
+    assert repr(ref_df0) == "A.varm['df'][:, :1][:, 0]"
+    assert eval(repr(ref_df0)) == ref_df0
+    assert ref_df0 in adata
+    np.testing.assert_array_equal(adata[ref_df0], adata.varm["df"].iloc[:, 0].array)
+
+    # Setting on sliced DataFrame accessor
+    orig_df = adata.varm["df"].copy()
+    new_df_col = pd.DataFrame({"a": np.zeros(adata.n_vars)}, index=adata.var.index)
+    adata[sliced_df] = new_df_col
+    pd.testing.assert_frame_equal(adata.varm["df"].iloc[:, :1], new_df_col)
+
+    # Setting on chained AdRef of DataFrame
+    adata[ref_df0] = 99.0
+    np.testing.assert_array_equal(adata.varm["df"].iloc[:, 0], 99.0)
+    adata.varm["df"] = orig_df
+
 
 def test_multi_acc_non_iterable() -> None:
     from anndata.acc import A

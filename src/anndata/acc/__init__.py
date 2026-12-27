@@ -14,6 +14,7 @@ from typing import (
     ClassVar,
     Never,
     Protocol,
+    Self,  # noqa: TC003  # required at runtime for sphinx_autodoc_typehints
     SupportsIndex,
     get_args,
     overload,
@@ -48,7 +49,7 @@ if TYPE_CHECKING:
         MutableMapping,
         Sequence,
     )
-    from typing import Any, Literal, Self, TypeAlias, TypeGuard
+    from typing import Any, Literal, TypeAlias, TypeGuard
 
     from .._core.aligned_mapping import (
         AxisArrays,
