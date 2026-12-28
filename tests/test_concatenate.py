@@ -1029,6 +1029,25 @@ def test_merge_same() -> None:
     )
 
 
+@pytest.mark.parametrize("strategy", ["same", "unique"])
+@pytest.mark.parametrize(
+    "nan", [float("nan"), np.float64("nan"), np.array(np.nan)], ids=type
+)
+def test_concat_uns_merge_scalar_nan(
+    strategy: Literal["same", "unique"], nan: object
+) -> None:
+    """Scalar NaNs in `.uns` are kept like NaNs in arrays are."""
+    adatas = [uns_ad({"a": nan, "b": {"c": nan}, "d": 1}) for _ in range(2)]
+    merged = concat(adatas, uns_merge=strategy).uns
+    assert merged.keys() == {"a", "b", "d"}
+    assert np.isnan(merged["a"])
+    assert np.isnan(merged["b"]["c"])
+
+    adatas = [uns_ad({"a": nan}), uns_ad({"a": 1.0})]
+    assert concat(adatas, uns_merge=strategy).uns == {}
+    assert concat(adatas[::-1], uns_merge=strategy).uns == {}
+
+
 def test_merge_first() -> None:
     from anndata._core.merge import merge_first
 

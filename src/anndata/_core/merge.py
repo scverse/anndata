@@ -131,12 +131,15 @@ def not_missing(v) -> bool:
 def equal(a, b) -> bool:
     a = asarray(a)
     b = asarray(b)
-    if a.ndim == b.ndim == 0:
-        return bool(a == b)
     a_na = (
         pd.isna(a) if a.dtype.names is None else np.False_
     )  # pd.isna doesn't work for record arrays
     b_na = pd.isna(b) if b.dtype.names is None else np.False_
+    if a.ndim == b.ndim == 0:
+        # like below, two missing scalars (e.g. `float("nan")`) are equal
+        if a_na or b_na:
+            return bool(a_na and b_na)
+        return bool(a == b)
     return np.array_equal(a_na, b_na) and np.array_equal(a[~a_na], b[~b_na])
 
 
