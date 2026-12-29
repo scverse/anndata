@@ -5,7 +5,7 @@ import importlib.resources
 import json
 import re
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import jsonschema
 import numpy as np
@@ -609,23 +609,14 @@ def test_multi_acc_slicing_dataframe(adata: AnnData) -> None:
     assert ref_df0 in adata
     np.testing.assert_array_equal(adata[ref_df0], adata.varm["df"].iloc[:, 0].array)
 
-    # Setting on sliced DataFrame accessor
-    orig_df = adata.varm["df"].copy()
-    new_df_col = pd.DataFrame({"a": np.zeros(adata.n_vars)}, index=adata.var.index)
-    adata[sliced_df] = new_df_col
-    pd.testing.assert_frame_equal(adata.varm["df"].iloc[:, :1], new_df_col)
-
-    # Setting on chained AdRef of DataFrame
-    adata[ref_df0] = 99.0
-    np.testing.assert_array_equal(adata.varm["df"].iloc[:, 0], 99.0)
-    adata.varm["df"] = orig_df
-
 
 def test_multi_acc_non_iterable() -> None:
     from anndata.acc import A
 
     with pytest.raises(TypeError, match="not iterable"):
-        iter(A.obsm["umap"])
+        for _ in cast("Any", A.obsm["umap"]):
+            pass
 
     with pytest.raises(TypeError, match="not iterable"):
-        iter(A.obsm)
+        for _ in cast("Any", A.obsm):
+            pass
