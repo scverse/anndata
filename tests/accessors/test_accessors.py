@@ -583,7 +583,9 @@ def test_multi_acc_slicing(adata: AnnData) -> None:
 
     # Empty slice has 0 cols and cannot index
     empty_sliced = A.obsm["umap"][:, 0:0]
-    assert empty_sliced not in adata
+    assert empty_sliced in adata
+    assert empty_sliced[:, 0] not in adata
+    assert adata[empty_sliced].shape == (adata.n_obs, 0)
     with pytest.raises(IndexError, match="out of range"):
         _ = adata[empty_sliced[:, 0]]
 
@@ -608,6 +610,31 @@ def test_multi_acc_slicing_dataframe(adata: AnnData) -> None:
     assert eval(repr(ref_df0)) == ref_df0
     assert ref_df0 in adata
     np.testing.assert_array_equal(adata[ref_df0], adata.varm["df"].iloc[:, 0].array)
+
+    # Setting on sliced DataFrame accessor
+    orig_df_vals = adata.varm["df"].iloc[:, :1].to_numpy().copy()
+    adata[sliced_df] = np.zeros((adata.n_vars, 1))
+    np.testing.assert_array_equal(adata.varm["df"].iloc[:, :1].to_numpy(), 0.0)
+    adata[sliced_df] = orig_df_vals
+
+    # Setting on chained AdRef of DataFrame
+    orig_val = float(adata.varm["df"].iloc[0, 0])
+    adata[ref_df0] = 99.0
+    np.testing.assert_array_equal(adata.varm["df"].iloc[:, 0].to_numpy(), 99.0)
+    adata[ref_df0] = orig_val
+
+
+def test_compose_slices() -> None:
+    from anndata.acc import _compose_slices
+
+    assert _compose_slices(slice(None), slice(1, 3)) == slice(1, 3)
+    assert _compose_slices(slice(1, 3), slice(None)) == slice(1, 3)
+    assert _compose_slices(slice(0, 10), slice(2, 5)) == slice(2, 5, None)
+    assert _compose_slices(slice(2, 10, 2), slice(1, 3, 2)) == slice(4, 8, 4)
+    assert _compose_slices(slice(0, 10), slice(-3, -1)) == slice(7, 9, None)
+    assert _compose_slices(slice(1, 10), slice(None, -2)) == slice(1, 8, None)
+    assert _compose_slices(slice(2, None), slice(None, 5)) == slice(2, 7, None)
+    assert _compose_slices(slice(None, None), slice(None, 5)) == slice(None, 5, None)
 
 
 def test_multi_acc_non_iterable() -> None:
