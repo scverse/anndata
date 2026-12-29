@@ -129,11 +129,11 @@ def _local_json(ref: AdRef | RefAcc | AdAcc) -> list[str | int | AccJson | None]
             return [dim, idx]
         case AdRef(DFAcc(frame_acc=MultiAcc() | ItemAcc() as frame), col):
             return [*_local_json(frame), "DF", col]
-        case AdRef(MultiAcc() as acc, i):
+        case AdRef(MultiAcc() as acc, i) if acc.col_slice is None:
             return [*_local_json(acc), i]
         case LayerAcc(k):
             return ["layers", k]
-        case MultiAcc(dim, k):
+        case MultiAcc(dim, k) as multi if multi.col_slice is None:
             return [f"{dim}m", k]
         case GraphAcc(dim, k):
             return [f"{dim}p", k]

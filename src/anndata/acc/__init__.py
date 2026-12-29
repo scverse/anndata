@@ -14,6 +14,7 @@ from typing import (
     ClassVar,
     Never,
     Protocol,
+    Self,  # noqa: TC003  # required at runtime for sphinx_autodoc_typehints
     SupportsIndex,
     get_args,
     overload,
@@ -48,7 +49,7 @@ if TYPE_CHECKING:
         MutableMapping,
         Sequence,
     )
-    from typing import Any, Literal, Self, TypeAlias, TypeGuard
+    from typing import Any, Literal, TypeAlias, TypeGuard
 
     from .._core.aligned_mapping import (
         AxisArrays,
@@ -189,6 +190,8 @@ class MapAcc[
 ](abc.ABC):
     r"""Accessor for mapping containers."""
 
+    __iter__: ClassVar[None] = None
+
     ref_acc_cls: type[R]
     scope: ScopeAcc | None = None
     """Accessor for the element whose `.AD` cast the mapping is in, see :attr:`anndata.acc.RefAcc.scope`."""
@@ -230,6 +233,8 @@ class RefAcc[R: AdRef, I: Hashable, D: AnnDataLikeMetadataOnly, E = object, V = 
 
     See :term:`reference accessor`\ s for all existing subclasses.
     """
+
+    __iter__: ClassVar[None] = None
 
     _: KW_ONLY
     ref_class: type[R]
@@ -689,6 +694,10 @@ class MultiAcc[R: AdRef[int, AnnDataLikeMetadataOnly]](
     >>> assert isinstance(A.obsm["pca"], MultiAcc)
     >>> A.obsm["pca"][:, 0]
     A.obsm['pca'][:, 0]
+    >>> A.obsm["pca"][:, :30]
+    A.obsm['pca'][:, :30]
+    >>> A.obsm["pca"][:, :30][:, 0]
+    A.obsm['pca'][:, :30][:, 0]
 
     Note that something like this is invalid,
     as it references an array that isn’t aligned to an anndata dimension.
@@ -705,6 +714,11 @@ class MultiAcc[R: AdRef[int, AnnDataLikeMetadataOnly]](
     k: str
     """Key this accessor refers to, e.g. `A.varm['x'].k == 'x'`."""
 
+    col_slice: slice | None = None
+    """Optional column slice restricting this accessor, e.g. `A.obsm['pca'][:, :30]`."""
+
+    __match_args__: ClassVar = ("dim", "k")  # ty: ignore[incompatible-attribute-override]
+
     @staticmethod
     def process_idx(i: object, /) -> int:
         # bool is an int subclass, but boolean indexing isn’t supported
@@ -718,12 +732,26 @@ class MultiAcc[R: AdRef[int, AnnDataLikeMetadataOnly]](
     @overload
     def __getitem__(self, i: SupportsIndex | tuple[slice, SupportsIndex], /) -> R: ...
     @overload
+    def __getitem__(self, i: slice | tuple[slice, slice], /) -> Self: ...
+    @overload
     def __getitem__(self, i: IdxMultiList, /) -> list[R]: ...
     def __getitem__(
-        self, i: SupportsIndex | tuple[slice, SupportsIndex] | IdxMultiList, /
-    ) -> R | list[R]:
+        self,
+        i: SupportsIndex
+        | tuple[slice, SupportsIndex]
+        | slice
+        | tuple[slice, slice]
+        | IdxMultiList,
+        /,
+    ) -> R | Self | list[R]:  # ty: ignore[incompatible-method-override]
         # TODO: add docstring once sphinx-autodoc-typehints can render `pd.Index[int]` in `IdxMultiList`
-        if _is_t_list(idx := _drop_multi_slice(i), SupportsIndex):
+        idx = _drop_multi_slice(i)
+        if isinstance(idx, slice):
+            new_slice = (
+                idx if self.col_slice is None else _compose_slices(self.col_slice, idx)
+            )
+            return replace(self, col_slice=new_slice)
+        if _is_t_list(idx, SupportsIndex):
             return [self[j] for j in idx]
         return super().__getitem__(idx)
 
@@ -736,7 +764,10 @@ class MultiAcc[R: AdRef[int, AnnDataLikeMetadataOnly]](
         return DFAcc(ref_class=self.ref_class, scope=self.scope, frame_acc=self)
 
     def __repr__(self) -> str:
-        return f"{_root(self.scope)}.{self.dim}m[{self.k!r}]"
+        base = f"{_root(self.scope)}.{self.dim}m[{self.k!r}]"
+        if self.col_slice is None:
+            return base
+        return f"{base}[:, {_format_slice(self.col_slice)}]"
 
     def idx_repr(self, i: int) -> str:
         return f"[:, {i!r}]"
@@ -748,43 +779,69 @@ class MultiAcc[R: AdRef[int, AnnDataLikeMetadataOnly]](
         if (arr := m.get(self.k)) is None:
             return False
         n_cols = known_dim(arr.shape[1])
-        return idx is None or -n_cols <= idx < n_cols
+        if self.col_slice is not None:
+            n_cols = len(range(n_cols)[self.col_slice])
+        return idx is None or (-n_cols <= idx < n_cols if n_cols > 0 else False)
 
     @overload
     def get(self, data: AnnDataLikeMetadataOnly, /) -> AlignedArray: ...
     @overload
     def get(self, data: AnnDataLikeMetadataOnly, i: int, /) -> InMemoryArray: ...
-    def get(
+    def get(  # noqa: PLR0911
         self, data: AnnDataLikeMetadataOnly, i: int | NO_IDX = NO_IDX, /
     ) -> AlignedArray:
         full: AlignedArray = getattr(self.container(data), f"{self.dim}m")[self.k]
         if i is NO_IDX:
-            return full
+            if self.col_slice is None:
+                return full
+            if isinstance(full, pd.DataFrame):
+                return full.iloc[:, self.col_slice]
+            if isinstance(full, Dataset2D):
+                return full[full.columns[self.col_slice]]
+            return full[:, self.col_slice]
         n_cols = known_dim(full.shape[1])
-        if not -n_cols <= i < n_cols:
+        r = range(n_cols) if self.col_slice is None else range(n_cols)[self.col_slice]
+        if not -len(r) <= i < len(r):
             msg = (
-                f"Column index `{i}` is out of range for {self} with {n_cols} columns."
+                f"Column index `{i}` is out of range for {self} with {len(r)} columns."
             )
             raise IndexError(msg)
-        i += n_cols * (i < 0)
+        target_col = r[i]
         if isinstance(full, pd.DataFrame):
-            return full.iloc[:, i].array
+            return full.iloc[:, target_col].array
         if isinstance(full, Dataset2D):
-            return full[full.columns[i]].variable
+            return full[full.columns[target_col]].variable
         # TODO: remove slicing when dropping scipy <1.14
-        return self._maybe_flatten(i, full[:, i : i + 1])
+        return self._maybe_flatten(i, full[:, target_col : target_col + 1])
 
     def set(
         self, data: AnnDataLikeMetadataOnly, i: int | NO_IDX, value: object, /
     ) -> None:
         if i is NO_IDX:
-            getattr(self.container(data), f"{self.dim}m")[self.k] = value
+            if self.col_slice is None:
+                getattr(self.container(data), f"{self.dim}m")[self.k] = value
+                return
+            full = _check_settable(
+                getattr(self.container(data), f"{self.dim}m")[self.k]
+            )
+            if isinstance(full, pd.DataFrame):
+                full.iloc[:, self.col_slice] = value  # ty: ignore[invalid-assignment]
+            else:
+                full[:, self.col_slice] = value
             return
-        full = _check_settable(self.get(data))
-        if not -full.shape[1] <= i < full.shape[1]:
-            msg = f"Column index `{i}` is out of range for {self} with {full.shape[1]} columns."
+        full = _check_settable(getattr(self.container(data), f"{self.dim}m")[self.k])
+        n_cols = known_dim(full.shape[1])
+        r = range(n_cols) if self.col_slice is None else range(n_cols)[self.col_slice]
+        if not -len(r) <= i < len(r):
+            msg = (
+                f"Column index `{i}` is out of range for {self} with {len(r)} columns."
+            )
             raise IndexError(msg)
-        full[:, i] = value
+        target_col = r[i]
+        if isinstance(full, pd.DataFrame):
+            full.iloc[:, target_col] = value  # ty: ignore[invalid-assignment]
+        else:
+            full[:, target_col] = value
 
 
 @dataclass(frozen=True)
@@ -1467,6 +1524,50 @@ def _drop_multi_slice(i: object, /) -> object:
         msg = f"Unsupported slice {i!r}"
         raise ValueError(msg)
     return i[1]
+
+
+def _format_slice(s: slice) -> str:
+    start = "" if s.start is None else str(s.start)
+    stop = "" if s.stop is None else str(s.stop)
+    if s.step is None:
+        return f"{start}:{stop}"
+    return f"{start}:{stop}:{s.step}"
+
+
+def _compose_slices(s1: slice, s2: slice) -> slice:
+    if s1 == slice(None) or s1 == slice(None, None):
+        return s2
+    if s2 == slice(None) or s2 == slice(None, None):
+        return s1
+    step1 = 1 if s1.step is None else s1.step
+    step2 = 1 if s2.step is None else s2.step
+    new_step = None if (step1 * step2) == 1 else (step1 * step2)
+
+    start1 = 0 if s1.start is None else s1.start
+    start2 = 0 if s2.start is None else s2.start
+
+    if start1 >= 0 and start2 >= 0:
+        new_start = (
+            None
+            if (start1 == 0 and start2 == 0 and s1.start is None and s2.start is None)
+            else (start1 + start2 * step1)
+        )
+    elif start1 >= 0 and start2 < 0 and s1.stop is not None and s1.stop >= 0:
+        new_start = s1.stop + start2 * step1
+    else:
+        new_start = start1 + start2 * step1
+
+    if s2.stop is None:
+        new_stop = s1.stop
+    elif s2.stop >= 0:
+        cand = (0 if s1.start is None else s1.start) + s2.stop * step1
+        new_stop = min(s1.stop, cand) if s1.stop is not None and s1.stop >= 0 else cand
+    elif s1.stop is not None:
+        new_stop = s1.stop + s2.stop * step1
+    else:
+        new_stop = s2.stop * step1
+
+    return slice(new_start, new_stop, new_step)
 
 
 def _is_idx2d_list(idx: Idx2D | Idx2DList) -> TypeGuard[Idx2DList]:
