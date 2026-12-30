@@ -171,6 +171,31 @@ class ArrayView(_SetItemMixin, np.ndarray):
             ufunc, method, *convert_all(inputs), out=out, **kwargs
         )
 
+    def __array_function__(
+        self: ArrayView,
+        func: Callable[..., object],
+        types: tuple[type, ...],
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
+    ) -> object:
+        """Makes numpy functions convert all instances of views to plain arrays.
+
+        See https://numpy.org/neps/nep-0018-array-function-protocol.html
+        """
+
+        def convert(obj: object) -> object:
+            if isinstance(obj, ArrayView):
+                return obj.view(np.ndarray)
+            if isinstance(obj, tuple):
+                return tuple(convert(x) for x in obj)
+            if isinstance(obj, list):
+                return [convert(x) for x in obj]
+            if isinstance(obj, dict):
+                return {k: convert(v) for k, v in obj.items()}
+            return obj
+
+        return func(*convert(args), **convert(kwargs))
+
     def keys(self) -> tuple[str, ...]:
         # it’s a structured array
         return self.dtype.names or ()

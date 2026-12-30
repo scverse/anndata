@@ -785,6 +785,35 @@ def test_viewness_propagation_allclose(adata):
     assert np.allclose(a.varm["o"], b.varm["o"].copy(), equal_nan=True)
 
 
+def test_viewness_propagation_numpy_functions():
+    """Regression test for https://github.com/scverse/anndata/issues/2149"""
+    d = ad.AnnData(
+        X=np.arange(16).reshape((4, 4)),
+        obs=pd.DataFrame(data={"b": [1, 2, 3, 4]}),
+    )
+    d2 = d[[3, 2, 1]]
+    X = d2.X
+    assert isinstance(X, ArrayView)
+    indices = np.array([[0, 1], [1, 2]])
+    X2 = X[indices]
+    assert isinstance(X2, ArrayView)
+
+    res = np.nanmedian(X2, axis=1)
+    expected = np.array([[10.0, 11.0, 12.0, 13.0], [6.0, 7.0, 8.0, 9.0]])
+    np.testing.assert_array_equal(res, expected)
+    # Ensure d2 and d were not converted or mutated
+    assert d2.is_view
+    np.testing.assert_array_equal(d.X, np.arange(16).reshape((4, 4)))
+
+    # Additional numpy functions that use __array_function__
+    res_mean = np.nanmean(X2, axis=1)
+    np.testing.assert_array_equal(res_mean, expected)
+    res_percentile = np.nanpercentile(X2, 50, axis=1)
+    np.testing.assert_array_equal(res_percentile, expected)
+    res_median = np.median(X, axis=0)
+    np.testing.assert_array_equal(res_median, [8.0, 9.0, 10.0, 11.0])
+
+
 spmat = [sparse.csr_matrix, sparse.csc_matrix, sparse.csr_array, sparse.csc_array]
 
 
